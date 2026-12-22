@@ -1,0 +1,49 @@
+name: Atualizar dados do COBBLEVERSE
+
+on:
+  schedule:
+    - cron: "0 6 * * *"   # todo dia, 06:00 UTC (só commita se algo mudou)
+  workflow_dispatch:       # botão "Run workflow" na aba Actions
+    inputs:
+      pack_version:
+        description: "Versão do modpack (vazio = mais recente)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      # guarda os jars/mrpack baixados entre execuções (o jar do Cobblemon tem ~140 MB)
+      - uses: actions/cache@v4
+        with:
+          path: .cache/dl
+          key: downloads-${{ github.run_id }}
+          restore-keys: downloads-
+
+      - name: Gerar dados
+        env:
+          PACK_VERSION: ${{ github.event.inputs.pack_version }}
+        run: node scripts/build-data.mjs
+
+      - name: Commit se mudou
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add data img/icons img/items
+          # meta.json sempre muda (data do build); só commita se algo além dele mudou
+          if git diff --cached --quiet -- data img/icons img/items ':!data/meta.json'; then
+            echo "Sem mudanças nos dados."
+          else
+            git commit -m "Atualiza dados do COBBLEVERSE"
+            git push
+          fi
