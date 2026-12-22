@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
-import { compileGeo, animate } from "../../assets/js/model-core.js";
+import { compileGeo, animate } from "../../src/lib/model-core.js";
 import { decodePNG, encodePNG } from "./png.mjs";
 import { renderIcon } from "./render.mjs";
 

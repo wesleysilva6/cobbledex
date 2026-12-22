@@ -1,0 +1,302 @@
+// Arena: cliente Supabase, tipos e regras dos torneios (chaveamento, pontos corridos, avanço de vencedores).
+import { createClient, type Session } from "@supabase/supabase-js";
+import { createContext, useContext, useEffect, useState } from "react";
+
+const URL = import.meta.env.VITE_SUPABASE_URL as string;
+const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
+export const supabase = createClient(URL, KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+
+// ------------------------------------------------------------------ tipos
+export type Trainer = {
+  id: string; name: string; nickname: string | null; photo_url: string | null; types: string[];
+  favorite_pokemon: string | null; bio: string | null; active: boolean; created_at: string;
+};
+export type Prize = { place: number; prize: string };
+export type Points = { "1": number; "2": number; "3": number; win: number };
+export type Tournament = {
+  id: string; name: string; description: string | null; rules: string | null;
+  format: "elimination" | "league" | "groups"; best_of: number;
+  group_count: number; qualifiers: number; ko_draw: "cross" | "random"; status: "draft" | "running" | "finished";
+  type_restriction: string[]; prizes: Prize[]; points: Points; starts_at: string | null;
+  winner_id: string | null; runner_up_id: string | null; third_id: string | null; created_at: string; finished_at: string | null;
+};
+export type Match = {
+  id: string; tournament_id: string; round: number; slot: number; a_id: string | null; b_id: string | null;
+  a_score: number; b_score: number; winner_id: string | null; is_bye: boolean; played_at: string | null;
+  stage: Stage; group_no: number;
+};
+export type Stage = "main" | "group" | "ko";
+export type Participant = { trainer_id: string; seed: number | null; group_no: number | null };
+export type RankRow = Pick<Trainer, "id" | "name" | "nickname" | "photo_url" | "types" | "favorite_pokemon"> & {
+  titles: number; runner_ups: number; thirds: number; tournaments: number; wins: number; losses: number; points: number;
+};
+export const DEFAULT_POINTS: Points = { "1": 10, "2": 6, "3": 3, win: 1 };
+
+/** Lança o erro do Supabase (para os componentes tratarem em um lugar só). */
+export async function q<T>(p: PromiseLike<{ data: T | null; error: { message: string } | null }>): Promise<T> {
+  const { data, error } = await p;
+  if (error) throw new Error(error.message);
+  return data as T;
+}
+
+// ------------------------------------------------------------------ sessão / admin
+type Auth = { session: Session | null; isAdmin: boolean; ready: boolean; refresh: () => Promise<void> };
+export const AuthCtx = createContext<Auth>({ session: null, isAdmin: false, ready: false, refresh: async () => {} });
+export const useAuth = () => useContext(AuthCtx);
+
+export function useAuthState(): Auth {
+  const [session, setSession] = useState<Session | null>(null);
+  const [isAdmin, setIsAdmin] = useState(false);
+  const [ready, setReady] = useState(false);
+  const check = async (s: Session | null) => {
+    setSession(s);
+    if (!s) { setIsAdmin(false); setReady(true); return; }
+    // o primeiro usuário logado vira admin; depois disso só confirma
+    const { data } = await supabase.rpc("claim_admin");
+    setIsAdmin(!!data);
+    setReady(true);
+  };
+  useEffect(() => {
+    supabase.auth.getSession().then(({ data }) => check(data.session));
+    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => { check(s); });
+    return () => sub.subscription.unsubscribe();
+  }, []);
+  return { session, isAdmin, ready, refresh: async () => { const { data } = await supabase.auth.getSession(); await check(data.session); } };
+}
+
+// ------------------------------------------------------------------ leitura
+export const listTrainers = () => q<Trainer[]>(supabase.from("trainers").select("*").order("name"));
+export const getTrainer = (id: string) => q<Trainer>(supabase.from("trainers").select("*").eq("id", id).single());
+export const listTournaments = () => q<Tournament[]>(supabase.from("tournaments").select("*").order("created_at", { ascending: false }));
+export const getTournament = (id: string) => q<Tournament>(supabase.from("tournaments").select("*").eq("id", id).single());
+export const listParticipants = (tid: string) => q<Participant[]>(supabase.from("tournament_participants").select("trainer_id, seed, group_no").eq("tournament_id", tid).order("seed"));
+export const listMatches = (tid: string) => q<Match[]>(supabase.from("matches").select("*").eq("tournament_id", tid).order("round").order("slot"));
+export const listRanking = () => q<RankRow[]>(supabase.from("ranking").select("*"));
+export const allParticipations = () => q<{ tournament_id: string; trainer_id: string }[]>(supabase.from("tournament_participants").select("tournament_id, trainer_id"));
+export const trainerMatches = (id: string) => q<Match[]>(supabase.from("matches").select("*").or(`a_id.eq.${id},b_id.eq.${id}`).not("winner_id", "is", null).eq("is_bye", false).order("played_at", { ascending: false }));
+
+/** Ranking: pontos, depois títulos, vitórias e menos derrotas. O 1º é o "Mestre Pokémon". */
+export const sortRanking = (rows: RankRow[]) => [...rows].sort((a, b) => b.points - a.points || b.titles - a.titles || b.runner_ups - a.runner_ups || b.wins - a.wins || a.losses - b.losses || a.name.localeCompare(b.name));
+
+// ------------------------------------------------------------------ fotos
+export async function uploadPhoto(file: File) {
+  const ext = (file.name.split(".").pop() || "png").toLowerCase().replace(/[^a-z0-9]/g, "");
+  const path = `${crypto.randomUUID()}.${ext}`;
+  const { error } = await supabase.storage.from("trainers").upload(path, file, { cacheControl: "31536000", upsert: false, contentType: file.type });
+  if (error) throw new Error(error.message);
+  return supabase.storage.from("trainers").getPublicUrl(path).data.publicUrl;
+}
+
+// ------------------------------------------------------------------ chaveamento (mata-mata)
+export const roundsFor = (n: number) => Math.max(1, Math.ceil(Math.log2(Math.max(2, n))));
+/** Ordem clássica de sementes (1 enfrenta o último, 2 o penúltimo…), para os melhores só se cruzarem no fim. */
+function seedOrder(size: number): number[] {
+  let order = [1];
+  while (order.length < size) {
+    const n = order.length * 2;
+    order = order.flatMap((s) => [s, n + 1 - s]);
+  }
+  return order;
+}
+type NewMatch = Omit<Match, "id" | "played_at">;
+const nextPow2 = (n: number) => 2 ** roundsFor(n);
+export const shuffle = <T,>(xs: T[]) => { const a = [...xs]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
+
+/** Monta a chave a partir da 1ª rodada já ordenada (slots em pares: [a0, b0, a1, b1…]). Folgas já avançam. */
+function bracketFromSlots(tid: string, slots: (string | null)[], stage: Stage): NewMatch[] {
+  const size = slots.length;
+  const R = Math.log2(size);
+  const ms: NewMatch[] = [];
+  const blank = (round: number, slot: number): NewMatch => ({ tournament_id: tid, round, slot, a_id: null, b_id: null, a_score: 0, b_score: 0, winner_id: null, is_bye: false, stage, group_no: 0 });
+  for (let s = 0; s < size / 2; s++) {
+    const m = blank(1, s);
+    m.a_id = slots[s * 2] ?? null; m.b_id = slots[s * 2 + 1] ?? null;
+    if (!m.a_id || !m.b_id) { m.is_bye = true; m.winner_id = m.a_id || m.b_id; }
+    ms.push(m);
+  }
+  for (let r = 2; r <= R; r++) for (let s = 0; s < size / 2 ** r; s++) ms.push(blank(r, s));
+  if (size >= 4) ms.push(blank(R, 1)); // disputa de 3º lugar
+  for (const m of ms.filter((x) => x.round === 1 && x.winner_id)) {
+    const nx = ms.find((x) => x.round === 2 && x.slot === Math.floor(m.slot / 2));
+    if (nx) { if (m.slot % 2 === 0) nx.a_id = m.winner_id; else nx.b_id = m.winner_id; }
+  }
+  return ms;
+}
+/** Chave por sementes (a 1ª enfrenta a última); faltando gente, as melhores sementes ganham folga. */
+const seededSlots = (seeds: string[]) => { const size = nextPow2(seeds.length); return seedOrder(size).map((s) => seeds[s - 1] ?? null); };
+
+/** Gera todas as partidas do mata-mata. */
+export const buildBracket = (tid: string, players: string[]) => bracketFromSlots(tid, seededSlots(players), "main");
+
+/** Tabela de pontos corridos (método do círculo): todos contra todos, uma vez. */
+export function buildLeague(tid: string, players: string[], stage: Stage = "main", group_no = 0): NewMatch[] {
+  const ps: (string | null)[] = [...players];
+  if (ps.length % 2) ps.push(null);
+  const n = ps.length;
+  const ms: NewMatch[] = [];
+  for (let r = 0; r < n - 1; r++) {
+    let slot = 0;
+    for (let i = 0; i < n / 2; i++) {
+      const a = ps[i], b = ps[n - 1 - i];
+      if (a && b) ms.push({ tournament_id: tid, round: r + 1, slot: slot++, a_id: r % 2 ? b : a, b_id: r % 2 ? a : b, a_score: 0, b_score: 0, winner_id: null, is_bye: false, stage, group_no });
+    }
+    ps.splice(1, 0, ps.pop()!);
+  }
+  return ms;
+}
+
+export type Standing = { id: string; played: number; wins: number; losses: number; gf: number; ga: number; pts: number };
+/** Classificação dos pontos corridos: 3 pontos por vitória; desempate por saldo de vitórias nas partidas (games) e confronto direto. */
+export function standings(players: string[], matches: Match[]): Standing[] {
+  const st = new Map(players.map((id) => [id, { id, played: 0, wins: 0, losses: 0, gf: 0, ga: 0, pts: 0 }]));
+  for (const m of matches) {
+    if (!m.winner_id || !m.a_id || !m.b_id) continue;
+    const a = st.get(m.a_id), b = st.get(m.b_id);
+    if (!a || !b) continue;
+    a.played++; b.played++;
+    a.gf += m.a_score; a.ga += m.b_score; b.gf += m.b_score; b.ga += m.a_score;
+    const w = m.winner_id === m.a_id ? a : b, l = w === a ? b : a;
+    w.wins++; w.pts += 3; l.losses++;
+  }
+  const h2h = (x: string, y: string) => {
+    const m = matches.find((k) => k.winner_id && ((k.a_id === x && k.b_id === y) || (k.a_id === y && k.b_id === x)));
+    return m ? (m.winner_id === x ? -1 : 1) : 0;
+  };
+  return [...st.values()].sort((a, b) => b.pts - a.pts || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf || h2h(a.id, b.id));
+}
+
+// ------------------------------------------------------------------ grupos + mata-mata
+export const groupLetter = (g: number) => String.fromCharCode(64 + g);
+
+/** Distribui nos grupos: sorteado (aleatório) ou pelos potes da ordem de inscrição (zigue-zague, 1º no A, 2º no B…). */
+export function drawGroups(players: string[], groups: number, random: boolean): Map<string, number> {
+  const list = random ? shuffle(players) : players;
+  const out = new Map<string, number>();
+  list.forEach((id, i) => {
+    const row = Math.floor(i / groups), col = i % groups;
+    out.set(id, 1 + (random || row % 2 === 0 ? col : groups - 1 - col));
+  });
+  return out;
+}
+
+/** Classificação de cada grupo. */
+export function groupTables(parts: Participant[], matches: Match[]) {
+  const gs = [...new Set(parts.map((p) => p.group_no).filter((g): g is number => !!g))].sort((a, b) => a - b);
+  return gs.map((g) => ({ g, table: standings(parts.filter((p) => p.group_no === g).map((p) => p.trainer_id), matches.filter((m) => m.stage === "group" && m.group_no === g)) }));
+}
+
+/** Chave do mata-mata a partir dos classificados. Cruzado: 1º A × 2º B, 1º B × 2º A… (mesmo grupo só se cruza na final). */
+export function knockoutSlots(t: Tournament, parts: Participant[], matches: Match[], mode: "cross" | "random"): (string | null)[] {
+  const tables = groupTables(parts, matches);
+  const N = t.qualifiers, G = tables.length;
+  const pos = (k: number) => tables.map((x) => x.table[k]?.id ?? null);
+  const quals = Array.from({ length: N }, (_, k) => pos(k)).flat().filter((x): x is string => !!x);
+  if (quals.length < 2) throw new Error("Classificados insuficientes para o mata-mata.");
+  if (mode === "random") return seededSlots(shuffle(quals));
+  const firsts = pos(0), seconds = pos(1);
+  const pow2 = (n: number) => n > 0 && (n & (n - 1)) === 0;
+  if (N === 2 && G === 1) return [firsts[0], seconds[0]];
+  if (N === 2 && G % 2 === 0 && pow2(G * 2) && firsts.every(Boolean) && seconds.every(Boolean)) {
+    const top: (string | null)[] = [], bottom: (string | null)[] = [];
+    for (let i = 0; i < G; i += 2) {
+      top.push(firsts[i], seconds[i + 1]);
+      bottom.push(firsts[i + 1], seconds[i]);
+    }
+    return [...top, ...bottom];
+  }
+  // outros tamanhos: 1ºs como cabeças de chave, 2ºs na ordem inversa dos grupos, e assim por diante
+  const seeds = Array.from({ length: N }, (_, k) => (k % 2 ? pos(k).reverse() : pos(k))).flat().filter((x): x is string => !!x);
+  return seededSlots(seeds);
+}
+
+export async function generateKnockout(t: Tournament, parts: Participant[], matches: Match[], mode: "cross" | "random") {
+  const slots = knockoutSlots(t, parts, matches, mode);
+  await q(supabase.from("matches").delete().eq("tournament_id", t.id).eq("stage", "ko").select());
+  await q(supabase.from("matches").insert(bracketFromSlots(t.id, slots, "ko")).select());
+  await q(supabase.from("tournaments").update({ ko_draw: mode }).eq("id", t.id).select());
+  await refreshPodium(t.id);
+}
+export async function clearKnockout(t: Tournament) {
+  await q(supabase.from("matches").delete().eq("tournament_id", t.id).eq("stage", "ko").select());
+  await refreshPodium(t.id);
+}
+
+// ------------------------------------------------------------------ escrita (admin)
+/** Grava o resultado de uma partida e, no mata-mata, leva o vencedor (e o perdedor da semi) adiante. */
+export async function setResult(t: Tournament, all: Match[], m: Match, aScore: number, bScore: number, winner: string | null) {
+  await q(supabase.from("matches").update({ a_score: aScore, b_score: bScore, winner_id: winner, played_at: winner ? new Date().toISOString() : null }).eq("id", m.id).select());
+  const matches = all.map((x) => (x.id === m.id ? { ...x, a_score: aScore, b_score: bScore, winner_id: winner } : x));
+  if (m.stage !== "group" && t.format !== "league") await propagate(matches.filter((x) => x.stage === m.stage), { ...m, winner_id: winner });
+  await refreshPodium(t.id);
+}
+
+async function propagate(all: Match[], m: Match) {
+  const R = Math.max(...all.map((x) => x.round));
+  if (m.round >= R) return; // final / 3º lugar
+  const loser = m.winner_id ? (m.winner_id === m.a_id ? m.b_id : m.a_id) : null;
+  const moves: [Match | undefined, "a_id" | "b_id", string | null][] = [
+    [all.find((x) => x.round === m.round + 1 && x.slot === Math.floor(m.slot / 2)), m.slot % 2 === 0 ? "a_id" : "b_id", m.winner_id],
+  ];
+  if (m.round === R - 1) moves.push([all.find((x) => x.round === R && x.slot === 1), m.slot % 2 === 0 ? "a_id" : "b_id", loser]);
+  for (const [nx, side, who] of moves) {
+    if (!nx || nx[side] === who) continue;
+    // mudou quem avança: a partida seguinte volta a ficar sem resultado
+    const patch = { [side]: who, a_score: 0, b_score: 0, winner_id: null, played_at: null } as Partial<Match>;
+    await q(supabase.from("matches").update(patch).eq("id", nx.id).select());
+    const upd = { ...nx, ...patch } as Match;
+    Object.assign(nx, upd);
+    if (nx.round < R) await propagate(all, { ...upd, winner_id: null });
+  }
+}
+
+/** Recalcula pódio e status do torneio a partir das partidas. */
+export async function refreshPodium(tid: string) {
+  const [t, ms, parts] = await Promise.all([getTournament(tid), listMatches(tid), listParticipants(tid)]);
+  if (t.status === "draft" || !ms.length) return;
+  let podium: (string | null)[] = [null, null, null];
+  let done = false;
+  if (t.format !== "league") {
+    const ko = ms.filter((x) => x.stage === (t.format === "groups" ? "ko" : "main"));
+    const R = Math.max(0, ...ko.map((x) => x.round));
+    const fin = ko.find((x) => x.round === R && x.slot === 0);
+    const third = ko.find((x) => x.round === R && x.slot === 1);
+    if (fin?.winner_id) {
+      // com 3 jogadores a disputa de 3º tem um lado só: quem está nela fica com o bronze
+      const lone = third && (!third.a_id || !third.b_id) ? third.a_id || third.b_id : null;
+      podium = [fin.winner_id, fin.winner_id === fin.a_id ? fin.b_id : fin.a_id, third?.winner_id ?? lone];
+      done = !third || !!third.winner_id || !third.a_id || !third.b_id;
+    }
+  } else {
+    done = ms.every((x) => x.winner_id);
+    if (done) podium = standings(parts.map((p) => p.trainer_id), ms).slice(0, 3).map((s) => s.id);
+  }
+  await q(supabase.from("tournaments").update({
+    winner_id: podium[0], runner_up_id: podium[1], third_id: podium[2],
+    status: done ? "finished" : "running", finished_at: done ? new Date().toISOString() : null,
+  }).eq("id", tid).select());
+}
+
+/** Sorteia (ou usa a ordem das sementes) e cria as partidas; o torneio passa a "em andamento". */
+const shuffleArr = shuffle;
+export async function startTournament(t: Tournament, players: string[], shuffle: boolean) {
+  await q(supabase.from("matches").delete().eq("tournament_id", t.id).select());
+  let ms: NewMatch[];
+  if (t.format === "groups") {
+    const groups = drawGroups(players, t.group_count, shuffle);
+    for (const [trainer_id, group_no] of groups) await q(supabase.from("tournament_participants").update({ group_no }).eq("tournament_id", t.id).eq("trainer_id", trainer_id).select());
+    ms = Array.from({ length: t.group_count }, (_, i) => buildLeague(t.id, players.filter((p) => groups.get(p) === i + 1), "group", i + 1)).flat();
+  } else {
+    const list = shuffle ? shuffleArr(players) : players;
+    ms = t.format === "elimination" ? buildBracket(t.id, list) : buildLeague(t.id, list);
+  }
+  if (ms.length) await q(supabase.from("matches").insert(ms).select());
+  await q(supabase.from("tournaments").update({ status: "running", winner_id: null, runner_up_id: null, third_id: null, finished_at: null }).eq("id", t.id).select());
+  await refreshPodium(t.id);
+}
+
+/** Volta o torneio para "rascunho" apagando as partidas (para mudar participantes). */
+export async function resetTournament(t: Tournament) {
+  await q(supabase.from("matches").delete().eq("tournament_id", t.id).select());
+  await q(supabase.from("tournament_participants").update({ group_no: null }).eq("tournament_id", t.id).select());
+  await q(supabase.from("tournaments").update({ status: "draft", winner_id: null, runner_up_id: null, third_id: null, finished_at: null }).eq("id", t.id).select());
+}

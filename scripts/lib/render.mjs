@@ -1,6 +1,6 @@
 // Renderizador por software para os ícones dos Pokémon (projeção ortográfica, z-buffer,
 // textura sem filtro como no Minecraft, sombreamento simples). Sem dependências.
-import { posedVertices, mat } from "../../assets/js/model-core.js";
+import { posedVertices, mat } from "../../src/lib/model-core.js";
 
 /**
  * @param model   modelo compilado (compileGeo)

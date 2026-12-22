@@ -1,0 +1,513 @@
+// Torneios: lista, criação/edição (admin) e página do torneio com chaveamento ou pontos corridos.
+import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
+import { tr, locale } from "../lib/i18n";
+import { Ic } from "../lib/icons";
+import { PageHead, EmptyBox, PageLoading, ErrorBox, Select, toast, cssVars, Switch } from "../lib/ui";
+import { useAsync } from "../lib/data";
+import {
+  supabase, q, useAuth, listTournaments, getTournament, listParticipants, listMatches, listTrainers, allParticipations,
+  startTournament, resetTournament, setResult, standings, refreshPodium, DEFAULT_POINTS,
+  groupTables, groupLetter, knockoutSlots, generateKnockout, clearKnockout,
+  type Tournament, type Trainer, type Match, type Prize, type Points, type Participant,
+} from "./api";
+import { Avatar, ElementChips, Modal, TypePicker, ConfirmBtn, TrainerLink } from "./parts";
+
+const FORMAT: Record<string, [string, string, string]> = {
+  elimination: ["Mata-mata", "Single elimination", "bracket"],
+  league: ["Pontos corridos", "League (round robin)", "list"],
+  groups: ["Grupos + mata-mata", "Groups + knockout", "grid"],
+};
+const FORMAT_HINT: Record<string, [string, string]> = {
+  elimination: ["Quem perde sai. Chave com 3º lugar.", "Lose and you're out. Bracket with 3rd place."],
+  league: ["Todos contra todos. 3 pts por vitória.", "Everyone plays everyone. 3 pts per win."],
+  groups: ["Fase de grupos e os melhores vão para a chave.", "Group stage, then the best go to the bracket."],
+};
+const KO_DRAW: Record<string, [string, string, string, string]> = {
+  cross: ["Chave cruzada", "Crossed bracket", "1º do A × 2º do B, 1º do B × 2º do A…", "1st of A × 2nd of B, 1st of B × 2nd of A…"],
+  random: ["Sorteio livre", "Random draw", "Os classificados são sorteados na chave.", "Qualified trainers are drawn at random."],
+};
+const STATUS: Record<string, [string, string, string]> = {
+  draft: ["Inscrições", "Sign-ups", ""], running: ["Em andamento", "In progress", "green"], finished: ["Encerrado", "Finished", "violet"],
+};
+export const fmtName = (f: string) => tr(FORMAT[f][0], FORMAT[f][1]);
+const StatusChip = ({ s }: { s: string }) => <span className={`chip ${STATUS[s][2]}`}>{s === "running" && <span className="live-dot" />}{tr(STATUS[s][0], STATUS[s][1])}</span>;
+const placeName = (p: number) => (p === 1 ? tr("Campeão", "Champion") : p === 2 ? tr("Vice", "Runner-up") : p === 3 ? tr("3º lugar", "3rd place") : `${p}º`);
+
+// ================================================================== lista
+export default function Tournaments() {
+  const { isAdmin } = useAuth();
+  const [sp, setSp] = useSearchParams();
+  const nav = useNavigate();
+  const [creating, setCreating] = useState(sp.get("new") === "1");
+  useEffect(() => { if (sp.get("new") === "1") setCreating(true); }, [sp]);
+  const { data, error } = useAsync(() => Promise.all([listTournaments(), listTrainers(), allParticipations()]));
+  if (error) return <ErrorBox error={error} />;
+  if (!data) return <PageLoading />;
+  const [tours, trainers, parts] = data;
+  const byId = Object.fromEntries(trainers.map((t) => [t.id, t]));
+  const count = (tid: string) => parts.filter((p) => p.tournament_id === tid).length;
+  const groups: [string, Tournament[]][] = [["running", tours.filter((t) => t.status === "running")], ["draft", tours.filter((t) => t.status === "draft")], ["finished", tours.filter((t) => t.status === "finished")]];
+  const close = (saved?: Tournament) => { setCreating(false); if (sp.get("new")) setSp({}, { replace: true }); if (saved) nav(`/tournament/${saved.id}`); };
+
+  return (
+    <>
+      <PageHead title={tr("Torneios", "Tournaments")} eyebrow="Arena" lead={tr("Campeonatos entre os treinadores do servidor. Mata-mata ou pontos corridos, com premiação e pontos para o ranking.", "Championships between the server's trainers. Single elimination or league, with prizes and ranking points.")}
+        right={isAdmin ? <button className="btn primary" onClick={() => setCreating(true)}><Ic n="plus" /> {tr("Novo torneio", "New tournament")}</button> : undefined} />
+      {!tours.length ? (
+        <EmptyBox icon="trophy">{tr("Nenhum torneio ainda.", "No tournaments yet.")} {isAdmin ? <><br /><button className="btn primary" style={{ marginTop: 12 }} onClick={() => setCreating(true)}><Ic n="plus" /> {tr("Criar o primeiro", "Create the first one")}</button></> : <><br /><span className="muted">{tr("O admin cria entrando pelo botão no topo.", "The admin creates them after logging in from the top bar.")}</span></>}</EmptyBox>
+      ) : groups.filter(([, l]) => l.length).map(([s, l]) => (
+        <section key={s} className="section">
+          <div className="card-title"><h2>{tr(STATUS[s][0], STATUS[s][1])}</h2><span className="spacer" /><span className="count"><b>{l.length}</b></span></div>
+          <div className="tour-grid">{l.map((t) => (
+            <Link key={t.id} to={`/tournament/${t.id}`} className={`tour-card s-${t.status}`}>
+              <div className="tour-top"><Ic n={FORMAT[t.format][2]} className="tour-ico" /><StatusChip s={t.status} /><span className="spacer" />{t.starts_at && <small className="muted">{new Date(t.starts_at + "T12:00").toLocaleDateString(locale)}</small>}</div>
+              <h3>{t.name}</h3>
+              <div className="row" style={{ gap: 6 }}><span className="chip">{fmtName(t.format)}</span><span className="chip">MD{t.best_of}</span><span className="chip"><Ic n="users" /> {count(t.id)}</span>{t.type_restriction.length > 0 && <ElementChips types={t.type_restriction.slice(0, 3)} />}</div>
+              {t.prizes.length > 0 && <div className="tour-prize"><Ic n="gift" /> <span>{t.prizes[0].prize}</span></div>}
+              {t.winner_id && byId[t.winner_id] && <div className="tour-champ"><Avatar t={byId[t.winner_id]} size={30} /><span><small>{tr("Campeão", "Champion")}</small><b>{byId[t.winner_id].name}</b></span><Ic n="crown" /></div>}
+            </Link>
+          ))}</div>
+        </section>
+      ))}
+      {creating && <Modal title={tr("Novo torneio", "New tournament")} onClose={() => close()} wide><TournamentForm onDone={close} /></Modal>}
+    </>
+  );
+}
+
+// ================================================================== formulário
+function TournamentForm({ initial, onDone }: { initial?: Tournament; onDone: (t?: Tournament) => void }) {
+  const [name, setName] = useState(initial?.name || "");
+  const [description, setDesc] = useState(initial?.description || "");
+  const [rules, setRules] = useState(initial?.rules || "");
+  const [format, setFormat] = useState<Tournament["format"]>(initial?.format || "elimination");
+  const [bestOf, setBestOf] = useState(String(initial?.best_of || 1));
+  const [groupCount, setGroupCount] = useState(String(initial?.group_count || 2));
+  const [qualifiers, setQualifiers] = useState(String(initial?.qualifiers || 2));
+  const [koDraw, setKoDraw] = useState<Tournament["ko_draw"]>(initial?.ko_draw || "cross");
+  const [startsAt, setStarts] = useState(initial?.starts_at || "");
+  const [types, setTypes] = useState<string[]>(initial?.type_restriction || []);
+  const [prizes, setPrizes] = useState<Prize[]>(initial?.prizes?.length ? initial.prizes : [{ place: 1, prize: "" }]);
+  const [points, setPoints] = useState<Points>({ ...DEFAULT_POINTS, ...(initial?.points || {}) });
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const locked = initial && initial.status !== "draft";
+
+  const save = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) { setErr(tr("Dê um nome ao torneio.", "Name the tournament.")); return; }
+    setBusy(true); setErr("");
+    try {
+      const row = {
+        name: name.trim(), description: description.trim() || null, rules: rules.trim() || null, format, best_of: +bestOf, group_count: +groupCount, qualifiers: +qualifiers, ko_draw: koDraw,
+        starts_at: startsAt || null, type_restriction: types, prizes: prizes.filter((p) => p.prize.trim()).map((p) => ({ place: p.place, prize: p.prize.trim() })), points,
+      };
+      const saved = initial
+        ? await q<Tournament>(supabase.from("tournaments").update(row).eq("id", initial.id).select().single())
+        : await q<Tournament>(supabase.from("tournaments").insert(row).select().single());
+      toast(tr("Torneio salvo!", "Tournament saved!"));
+      onDone(saved);
+    } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  };
+  const setPrize = (i: number, v: Partial<Prize>) => setPrizes(prizes.map((p, j) => (j === i ? { ...p, ...v } : p)));
+
+  return (
+    <form className="arena-form" onSubmit={save}>
+      <label>{tr("Nome do torneio", "Tournament name")}<input className="input" value={name} onChange={(e) => setName(e.target.value)} maxLength={80} placeholder={tr("Copa Kanto, Liga do Servidor…", "Kanto Cup, Server League…")} required autoFocus /></label>
+      <div className="tf-grid fmt-row">
+        <label>{tr("Formato", "Format")}
+          <div className="fmt-pick">{(["elimination", "league", "groups"] as const).map((f) => (
+            <button type="button" key={f} disabled={!!locked} className={format === f ? "on" : ""} onClick={() => setFormat(f)}>
+              <Ic n={FORMAT[f][2]} /><b>{fmtName(f)}</b><small>{tr(FORMAT_HINT[f][0], FORMAT_HINT[f][1])}</small>
+            </button>
+          ))}</div>
+        </label>
+        <div className="tf-col">
+          <label>{tr("Partidas: melhor de", "Matches: best of")}<Select value={bestOf} onChange={setBestOf} options={["1", "3", "5", "7"].map((v) => ({ value: v, label: v === "1" ? tr("1 batalha", "1 battle") : tr(`melhor de ${v}`, `best of ${v}`) }))} /></label>
+          <label>{tr("Data", "Date")}<input className="input" type="date" value={startsAt} onChange={(e) => setStarts(e.target.value)} /></label>
+        </div>
+      </div>
+      {format === "groups" && (
+        <div className="tf-block groups-cfg">
+          <div className="tf-label"><Ic n="grid" /> {tr("Fase de grupos", "Group stage")}</div>
+          <div className="points-row">
+            <label>{tr("Grupos", "Groups")}<Select value={groupCount} onChange={setGroupCount} options={[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ value: String(n), label: n === 1 ? tr("1 grupo", "1 group") : tr(`${n} grupos (A–${groupLetter(n)})`, `${n} groups (A–${groupLetter(n)})`) }))} /></label>
+            <label>{tr("Classificam por grupo", "Qualify per group")}<Select value={qualifiers} onChange={setQualifiers} options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: tr(`${n} melhor${n > 1 ? "es" : ""}`, `top ${n}`) }))} /></label>
+          </div>
+          <div className="tf-label"><Ic n="bracket" /> {tr("Mata-mata", "Knockout")}</div>
+          <div className="fmt-pick two">{(["cross", "random"] as const).map((k) => (
+            <button type="button" key={k} className={koDraw === k ? "on" : ""} onClick={() => setKoDraw(k)}>
+              <Ic n={k === "cross" ? "bracket" : "rotate"} /><b>{tr(KO_DRAW[k][0], KO_DRAW[k][1])}</b><small>{tr(KO_DRAW[k][2], KO_DRAW[k][3])}</small>
+            </button>
+          ))}</div>
+          <small className="muted">{tr(`${+groupCount * +qualifiers} classificados no total. A chave cruzada clássica funciona com 2 por grupo e 1, 2, 4 ou 8 grupos; nos outros casos os 1ºs viram cabeças de chave.`, `${+groupCount * +qualifiers} qualifiers in total. The classic crossed bracket works with 2 per group and 1, 2, 4 or 8 groups; otherwise group winners are seeded.`)}</small>
+        </div>
+      )}
+      <label>{tr("Descrição", "Description")}<textarea className="input" rows={2} value={description} onChange={(e) => setDesc(e.target.value)} placeholder={tr("Torneio de fim de semana no servidor…", "Weekend tournament on the server…")} /></label>
+      <label>{tr("Regras", "Rules")}<textarea className="input" rows={3} value={rules} onChange={(e) => setRules(e.target.value)} placeholder={tr("Nível máximo 50, 6 Pokémon, sem lendários, sem itens de cura…", "Level cap 50, 6 Pokémon, no legendaries, no healing items…")} /></label>
+      <div className="tf-block">
+        <div className="tf-label"><Ic n="flame" /> {tr("Tipos permitidos", "Allowed types")} <small className="muted">{tr("(opcional: deixe vazio para livre, ou escolha p/ um torneio monotipo)", "(optional: leave empty for open, or pick for a monotype cup)")}</small></div>
+        <TypePicker value={types} onChange={setTypes} max={18} />
+      </div>
+      <div className="tf-block">
+        <div className="tf-label"><Ic n="gift" /> {tr("Premiação", "Prizes")}</div>
+        {prizes.map((p, i) => (
+          <div key={i} className="prize-row">
+            <Select value={String(p.place)} onChange={(v) => setPrize(i, { place: +v })} options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: placeName(n) }))} />
+            <input className="input" value={p.prize} onChange={(e) => setPrize(i, { prize: e.target.value })} placeholder={tr("Ex.: Master Ball + 50 diamantes", "e.g. Master Ball + 50 diamonds")} />
+            <button type="button" className="icon-btn" onClick={() => setPrizes(prizes.filter((_, j) => j !== i))} aria-label={tr("Remover", "Remove")}><Ic n="x" /></button>
+          </div>
+        ))}
+        {prizes.length < 4 && <button type="button" className="btn ghost sm" onClick={() => setPrizes([...prizes, { place: Math.min(4, prizes.length + 1), prize: "" }])}><Ic n="plus" /> {tr("Adicionar prêmio", "Add prize")}</button>}
+      </div>
+      <div className="tf-block">
+        <div className="tf-label"><Ic n="medal" /> {tr("Pontos para o ranking", "Ranking points")}</div>
+        <div className="points-row">
+          {([["1", tr("Campeão", "Champion")], ["2", tr("Vice", "Runner-up")], ["3", tr("3º lugar", "3rd")], ["win", tr("Por vitória", "Per win")]] as [keyof Points, string][]).map(([k, l]) => (
+            <label key={k}>{l}<input className="input" type="number" min={0} max={100} value={points[k]} onChange={(e) => setPoints({ ...points, [k]: Math.max(0, +e.target.value || 0) })} /></label>
+          ))}
+        </div>
+      </div>
+      {err && <div className="form-err"><Ic n="warn" /> {err}</div>}
+      <div className="form-actions">
+        <button type="button" className="btn ghost" onClick={() => onDone()}>{tr("Cancelar", "Cancel")}</button>
+        <button className="btn primary" disabled={busy}><Ic n="check" /> {busy ? tr("Salvando…", "Saving…") : tr("Salvar torneio", "Save tournament")}</button>
+      </div>
+    </form>
+  );
+}
+
+// ================================================================== página do torneio
+export function TournamentPage() {
+  const { id = "" } = useParams();
+  const { isAdmin } = useAuth();
+  const nav = useNavigate();
+  const [rev, setRev] = useState(0);
+  const reload = () => setRev((x) => x + 1);
+  const { data, error } = useAsync(() => Promise.all([getTournament(id), listParticipants(id), listMatches(id), listTrainers()]), [id, rev]);
+  const [editing, setEditing] = useState(false);
+  const [picking, setPicking] = useState(false);
+  const [match, setMatch] = useState<Match | null>(null);
+  const [busy, setBusy] = useState(false);
+  if (error) return <ErrorBox error={error} />;
+  if (!data) return <PageLoading />;
+  const [t, parts, matches, trainers] = data;
+  const byId: Record<string, Trainer> = Object.fromEntries(trainers.map((x) => [x.id, x]));
+  const players = parts.map((p) => p.trainer_id).filter((x) => byId[x]);
+  const run = async (fn: () => Promise<unknown>, ok?: string) => {
+    setBusy(true);
+    try { await fn(); if (ok) toast(ok); reload(); } catch (x) { alert((x as Error).message); } finally { setBusy(false); }
+  };
+  const podium = [t.winner_id, t.runner_up_id, t.third_id];
+  const prizeFor = (place: number) => t.prizes.find((p) => p.place === place)?.prize;
+  const decided = matches.filter((m) => m.winner_id && !m.is_bye).length, totalM = matches.filter((m) => !m.is_bye).length;
+
+  return (
+    <>
+      <nav className="crumbs"><Link to="/tournaments">{tr("Torneios", "Tournaments")}</Link><Ic n="right" /><span>{t.name}</span></nav>
+      <header className="page-head tour-head"><div>
+        <div className="eyebrow"><Ic n={FORMAT[t.format][2]} /> {fmtName(t.format)} · {tr("melhor de", "best of")} {t.best_of}</div>
+        <h1>{t.name}</h1>
+        <div className="row" style={{ marginTop: 10, gap: 6 }}>
+          <StatusChip s={t.status} />
+          <span className="chip"><Ic n="users" /> {players.length} {tr("treinadores", "trainers")}</span>
+          {t.starts_at && <span className="chip"><Ic n="clock" /> {new Date(t.starts_at + "T12:00").toLocaleDateString(locale, { day: "2-digit", month: "long", year: "numeric" })}</span>}
+          {t.status !== "draft" && totalM > 0 && <span className="chip">{decided}/{totalM} {tr("partidas", "matches")}</span>}
+          {t.type_restriction.length > 0 && <><span className="muted" style={{ fontSize: ".82rem" }}>{tr("Só tipos:", "Types only:")}</span><ElementChips types={t.type_restriction} /></>}
+        </div>
+        {t.description && <p className="lead" style={{ marginTop: 12 }}>{t.description}</p>}
+      </div>
+      {isAdmin && <div className="tour-admin">
+        <button className="btn sm" onClick={() => setEditing(true)}><Ic n="edit" /> {tr("Editar", "Edit")}</button>
+        {t.status !== "draft" && <ConfirmBtn msg={tr("Voltar para inscrições? TODAS as partidas e resultados deste torneio serão apagados.", "Back to sign-ups? ALL matches and results of this tournament will be deleted.")} onConfirm={() => run(() => resetTournament(t))}><Ic n="rotate" /> {tr("Reabrir inscrições", "Reopen sign-ups")}</ConfirmBtn>}
+        <ConfirmBtn msg={tr(`Apagar o torneio "${t.name}"?`, `Delete tournament "${t.name}"?`)} onConfirm={async () => { await q(supabase.from("tournaments").delete().eq("id", t.id).select()); nav("/tournaments"); }}><Ic n="trash" /> {tr("Apagar", "Delete")}</ConfirmBtn>
+      </div>}
+      </header>
+
+      {t.status === "finished" && t.winner_id && (
+        <section className="champion-banner" style={cssVars({ "--c1": `var(--t-${byId[t.winner_id]?.types[0] || "normal"})` })}>
+          <div className="cb-glow" />
+          {podium.map((pid, i) => pid && byId[pid] ? (
+            <Link key={i} to={`/trainer/${pid}`} className={`cb-place p${i + 1}`}>
+              {i === 0 && <span className="cb-crown"><Ic n="crown" /></span>}
+              <Avatar t={byId[pid]} size={i === 0 ? 96 : 64} />
+              <small>{placeName(i + 1)}</small><b>{byId[pid].name}</b>
+              {prizeFor(i + 1) && <span className="cb-prize"><Ic n="gift" /> {prizeFor(i + 1)}</span>}
+            </Link>
+          ) : null)}
+        </section>
+      )}
+
+      <div className="grid cols-2">
+        <section className="card">
+          <div className="card-title"><Ic n="gift" /><h2>{tr("Premiação", "Prizes")}</h2></div>
+          {t.prizes.length ? <ul className="prize-list">{[...t.prizes].sort((a, b) => a.place - b.place).map((p, i) => <li key={i} className={`pl${p.place}`}><span className="pl-medal">{["🥇", "🥈", "🥉", "🎖️"][p.place - 1] || "🎖️"}</span><span><small>{placeName(p.place)}</small><b>{p.prize}</b></span></li>)}</ul> : <p className="muted">{tr("Sem premiação definida.", "No prizes set.")}</p>}
+          <p className="muted" style={{ fontSize: ".82rem", margin: "10px 0 0" }}>{tr("Ranking:", "Ranking:")} {tr("campeão", "champion")} +{t.points["1"]} · {tr("vice", "runner-up")} +{t.points["2"]} · 3º +{t.points["3"]} · {tr("vitória", "win")} +{t.points.win}</p>
+        </section>
+        <section className="card">
+          <div className="card-title"><Ic n="scroll" /><h2>{tr("Regras", "Rules")}</h2></div>
+          {t.rules ? <p className="pre">{t.rules}</p> : <p className="muted">{tr("Sem regras especiais.", "No special rules.")}</p>}
+        </section>
+      </div>
+
+      <section className="card section">
+        <div className="card-title"><Ic n="users" /><h2>{tr("Participantes", "Participants")}</h2><span className="spacer" />
+          {isAdmin && t.status === "draft" && <button className="btn sm" onClick={() => setPicking(true)}><Ic n="plus" /> {tr("Escolher participantes", "Pick participants")}</button>}
+        </div>
+        {players.length ? <div className="part-list">{players.map((pid) => <TrainerLink key={pid} t={byId[pid]} size={34} />)}</div> : <p className="muted">{tr("Ninguém inscrito ainda.", "Nobody signed up yet.")}</p>}
+        {isAdmin && t.status === "draft" && <StartBar t={t} players={players} busy={busy} onStart={(shuffle) => run(() => startTournament(t, players, shuffle), tr("Torneio iniciado!", "Tournament started!"))} />}
+      </section>
+
+      {t.status !== "draft" && (t.format === "elimination"
+        ? <Bracket matches={matches} byId={byId} canEdit={isAdmin} onPick={setMatch} />
+        : t.format === "groups"
+          ? <GroupsView t={t} parts={parts} matches={matches} byId={byId} isAdmin={isAdmin} busy={busy} onPick={setMatch}
+              onKnockout={(mode) => run(() => generateKnockout(t, parts, matches, mode), tr("Mata-mata gerado!", "Knockout created!"))}
+              onClearKnockout={() => run(() => clearKnockout(t), tr("Mata-mata desfeito.", "Knockout removed."))} />
+          : <League t={t} players={players} matches={matches} byId={byId} canEdit={isAdmin} onPick={setMatch} />)}
+
+      {editing && <Modal title={tr("Editar torneio", "Edit tournament")} onClose={() => setEditing(false)} wide><TournamentForm initial={t} onDone={(s) => { setEditing(false); if (s) { reload(); if (s.status !== "draft") refreshPodium(s.id).then(reload); } }} /></Modal>}
+      {picking && <Modal title={tr("Participantes", "Participants")} onClose={() => setPicking(false)} wide><ParticipantPicker t={t} trainers={trainers} current={players} onDone={() => { setPicking(false); reload(); }} /></Modal>}
+      {match && <Modal title={tr("Resultado da partida", "Match result")} onClose={() => setMatch(null)}><ResultForm t={t} m={match} byId={byId} onDone={async (a, b, w) => { setMatch(null); await run(() => setResult(t, matches, match, a, b, w), tr("Resultado salvo!", "Result saved!")); }} /></Modal>}
+    </>
+  );
+}
+
+function StartBar({ t, players, busy, onStart }: { t: Tournament; players: string[]; busy: boolean; onStart: (shuffle: boolean) => void }) {
+  const [shuffle, setShuffle] = useState(true);
+  const enough = players.length >= 2;
+  const G = t.group_count;
+  const groups = t.format === "groups";
+  const minSize = Math.floor(players.length / G);
+  const groupErr = groups && (players.length < G * 2 ? tr(`Com ${G} grupos, inscreva pelo menos ${G * 2} treinadores.`, `With ${G} groups, sign up at least ${G * 2} trainers.`)
+    : t.qualifiers > minSize ? tr(`Classificam ${t.qualifiers} por grupo, mas algum grupo teria só ${minSize}. Edite o torneio.`, `${t.qualifiers} qualify per group, but a group would have only ${minSize}. Edit the tournament.`) : "");
+  const groupMatches = Array.from({ length: G }, (_, i) => { const n = Math.floor(players.length / G) + (i < players.length % G ? 1 : 0); return (n * (n - 1)) / 2; }).reduce((a, b) => a + b, 0);
+  const nMatches = t.format === "elimination" ? Math.max(0, players.length - 1) : groups ? groupMatches : (players.length * (players.length - 1)) / 2;
+  return (
+    <div className="start-bar">
+      <Switch label={groups ? tr("Sortear os grupos", "Random groups") : tr("Sortear a chave", "Random draw")} checked={shuffle} onChange={setShuffle} />
+      <small className="muted">{!enough ? tr("Escolha pelo menos 2 treinadores.", "Pick at least 2 trainers.")
+        : groupErr ? <span className="warn-text">{groupErr}</span>
+        : groups ? tr(`${players.length} treinadores em ${G} grupo(s) · ${nMatches} partidas na fase de grupos · ${G * t.qualifiers} vão ao mata-mata${shuffle ? "" : " · sem sorteio: potes pela ordem de inscrição"}`, `${players.length} trainers in ${G} group(s) · ${nMatches} group matches · ${G * t.qualifiers} reach the knockout${shuffle ? "" : " · no draw: pots by sign-up order"}`)
+        : tr(`${players.length} treinadores · ${nMatches} partidas${t.format === "elimination" && players.length >= 4 ? " + disputa de 3º" : ""}`, `${players.length} trainers · ${nMatches} matches${t.format === "elimination" && players.length >= 4 ? " + 3rd place match" : ""}`)}</small>
+      <span className="spacer" />
+      <button className="btn primary" disabled={!enough || busy || !!groupErr} onClick={() => onStart(shuffle)}><Ic n="play" /> {tr("Iniciar torneio", "Start tournament")}</button>
+    </div>
+  );
+}
+
+function ParticipantPicker({ t, trainers, current, onDone }: { t: Tournament; trainers: Trainer[]; current: string[]; onDone: () => void }) {
+  const [sel, setSel] = useState<string[]>(current);
+  const [busy, setBusy] = useState(false);
+  const list = trainers.filter((x) => x.active || current.includes(x.id));
+  const save = async () => {
+    setBusy(true);
+    try {
+      const add = sel.filter((x) => !current.includes(x)).map((trainer_id, i) => ({ tournament_id: t.id, trainer_id, seed: current.length + i + 1 }));
+      const del = current.filter((x) => !sel.includes(x));
+      if (del.length) await q(supabase.from("tournament_participants").delete().eq("tournament_id", t.id).in("trainer_id", del).select());
+      if (add.length) await q(supabase.from("tournament_participants").insert(add).select());
+      onDone();
+    } catch (x) { alert((x as Error).message); } finally { setBusy(false); }
+  };
+  if (!list.length) return <EmptyBox icon="users">{tr("Cadastre treinadores primeiro.", "Register trainers first.")} <Link to="/trainers?new=1">{tr("Novo treinador", "New trainer")}</Link></EmptyBox>;
+  return (
+    <div className="arena-form">
+      <div className="row"><small className="muted">{sel.length} {tr("selecionados", "selected")}</small><span className="spacer" />
+        <button className="btn ghost sm" onClick={() => setSel(list.filter((x) => !t.type_restriction.length || x.types.some((tp) => t.type_restriction.includes(tp))).map((x) => x.id))}>{tr("Todos", "All")}</button><button className="btn ghost sm" onClick={() => setSel([])}>{tr("Nenhum", "None")}</button></div>
+      <div className="pick-grid">{list.map((x) => {
+        const on = sel.includes(x.id);
+        const ok = !t.type_restriction.length || x.types.some((tp) => t.type_restriction.includes(tp));
+        return <button key={x.id} type="button" disabled={!ok && !on} title={ok ? undefined : tr("Elemento fora da regra do torneio", "Element not allowed in this tournament")} className={`pick-tr${on ? " on" : ""}${ok ? "" : " off"}`} onClick={() => setSel(on ? sel.filter((y) => y !== x.id) : [...sel, x.id])}><Avatar t={x} size={40} /><span><b>{x.name}</b><span className="row" style={{ gap: 4 }}><ElementChips types={x.types} /></span></span>{on && <Ic n="check" className="pick-check" />}</button>;
+      })}</div>
+      <div className="form-actions"><button className="btn ghost" onClick={onDone}>{tr("Cancelar", "Cancel")}</button><button className="btn primary" disabled={busy} onClick={save}><Ic n="check" /> {tr("Salvar", "Save")}</button></div>
+    </div>
+  );
+}
+
+function ResultForm({ t, m, byId, onDone }: { t: Tournament; m: Match; byId: Record<string, Trainer>; onDone: (a: number, b: number, w: string | null) => void }) {
+  const need = Math.ceil(t.best_of / 2);
+  const [a, setA] = useState(m.a_score);
+  const [b, setB] = useState(m.b_score);
+  const [w, setW] = useState<string | null>(m.winner_id);
+  const A = m.a_id ? byId[m.a_id] : null, B = m.b_id ? byId[m.b_id] : null;
+  const pickW = (id: string | null) => { setW(id); if (t.best_of === 1 && id) { setA(id === m.a_id ? 1 : 0); setB(id === m.b_id ? 1 : 0); } };
+  const setScore = (side: "a" | "b", v: number) => {
+    const na = side === "a" ? v : a, nb = side === "b" ? v : b;
+    if (side === "a") setA(v); else setB(v);
+    if (na >= need && na > nb) setW(m.a_id); else if (nb >= need && nb > na) setW(m.b_id);
+  };
+  const renderSide = (x: Trainer | null, id: string | null, score: number, side: "a" | "b") => (
+    <button type="button" className={`rf-side${w && w === id ? " win" : ""}`} onClick={() => pickW(id)} disabled={!id}>
+      <Avatar t={x} size={64} /><b>{x?.name || "?"}</b>
+      {t.best_of > 1 && <span className="rf-score" onClick={(e) => e.stopPropagation()}>
+        {Array.from({ length: need + 1 }, (_, i) => <i key={i} className={i === score ? "on" : ""} onClick={() => setScore(side, i)}>{i}</i>)}
+      </span>}
+      {w && w === id && <span className="rf-win"><Ic n="crown" /> {tr("Vencedor", "Winner")}</span>}
+    </button>
+  );
+  return (
+    <div className="arena-form">
+      <p className="muted" style={{ margin: 0 }}>{t.best_of > 1 ? tr(`Melhor de ${t.best_of}: quem fizer ${need} vence. Marque o placar ou clique no vencedor.`, `Best of ${t.best_of}: first to ${need} wins. Set the score or click the winner.`) : tr("Clique em quem venceu a batalha.", "Click who won the battle.")}</p>
+      <div className="rf-vs">{renderSide(A, m.a_id, a, "a")}<span className="vs">VS</span>{renderSide(B, m.b_id, b, "b")}</div>
+      <div className="form-actions">
+        {m.winner_id && <button className="btn ghost danger" onClick={() => onDone(0, 0, null)}><Ic n="rotate" /> {tr("Limpar resultado", "Clear result")}</button>}
+        <span className="spacer" />
+        <button className="btn primary" disabled={!w} onClick={() => onDone(a, b, w)}><Ic n="check" /> {tr("Salvar resultado", "Save result")}</button>
+      </div>
+    </div>
+  );
+}
+
+// ================================================================== chaveamento
+const roundName = (r: number, R: number) => (r === R ? tr("Final", "Final") : r === R - 1 ? tr("Semifinal", "Semifinal") : r === R - 2 ? tr("Quartas de final", "Quarterfinals") : r === R - 3 ? tr("Oitavas de final", "Round of 16") : tr(`Rodada ${r}`, `Round ${r}`));
+
+function MatchBox({ m, byId, canEdit, onPick, label }: { m: Match; byId: Record<string, Trainer>; canEdit: boolean; onPick: (m: Match) => void; label?: ReactNode }) {
+  const ready = !!(m.a_id && m.b_id) && !m.is_bye;
+  const row = (id: string | null, score: number) => {
+    const t = id ? byId[id] : null;
+    const win = !!m.winner_id && m.winner_id === id, lose = !!m.winner_id && !!id && m.winner_id !== id;
+    return (
+      <div className={`mb-row${win ? " win" : ""}${lose ? " lose" : ""}`}>
+        {t ? <><Avatar t={t} size={24} /><span className="mb-name">{t.name}</span></> : <span className="mb-name muted">{m.is_bye ? tr("folga", "bye") : tr("a definir", "TBD")}</span>}
+        {ready && m.winner_id && <b className="mb-score">{score}</b>}
+      </div>
+    );
+  };
+  const click = canEdit && ready ? () => onPick(m) : undefined;
+  return (
+    <div className={`match${click ? " editable" : ""}${m.winner_id ? " done" : ready ? " ready" : ""}${m.is_bye ? " bye" : ""}`} onClick={click} role={click ? "button" : undefined} tabIndex={click ? 0 : undefined}>
+      {label && <div className="mb-label">{label}</div>}
+      {row(m.a_id, m.a_score)}{row(m.b_id, m.b_score)}
+      {click && <span className="mb-edit"><Ic n="edit" /></span>}
+    </div>
+  );
+}
+
+function Bracket({ matches, byId, canEdit, onPick, title }: { matches: Match[]; byId: Record<string, Trainer>; canEdit: boolean; onPick: (m: Match) => void; title?: ReactNode }) {
+  const R = Math.max(...matches.map((m) => m.round), 1);
+  const rounds = Array.from({ length: R }, (_, i) => matches.filter((m) => m.round === i + 1 && !(m.round === R && m.slot === 1)).sort((a, b) => a.slot - b.slot));
+  const third = matches.find((m) => m.round === R && m.slot === 1);
+  return (
+    <section className="section">
+      <div className="card-title"><Ic n="bracket" /><h2>{title || tr("Chaveamento", "Bracket")}</h2>{canEdit && <><span className="spacer" /><small className="muted">{tr("Clique numa partida para lançar o resultado.", "Click a match to record the result.")}</small></>}</div>
+      <div className="bracket-wrap"><div className="bracket" style={cssVars({ "--rounds": R })}>
+        {rounds.map((ms, i) => (
+          <div key={i} className="b-round">
+            <div className="b-title">{roundName(i + 1, R)}</div>
+            <div className="b-matches">{ms.map((m) => <div key={m.id} className="b-cell"><MatchBox m={m} byId={byId} canEdit={canEdit} onPick={onPick} /></div>)}</div>
+          </div>
+        ))}
+      </div></div>
+      {third && <div className="third-place"><MatchBox m={third} byId={byId} canEdit={canEdit} onPick={onPick} label={<><span>🥉</span> {tr("Disputa de 3º lugar", "3rd place match")}</>} /></div>}
+    </section>
+  );
+}
+
+// ================================================================== pontos corridos
+function League({ t, players, matches, byId, canEdit, onPick }: { t: Tournament; players: string[]; matches: Match[]; byId: Record<string, Trainer>; canEdit: boolean; onPick: (m: Match) => void }) {
+  const table = useMemo(() => standings(players, matches), [players, matches]);
+  const rounds = [...new Set(matches.map((m) => m.round))].sort((a, b) => a - b);
+  const [round, setRound] = useState(() => rounds.find((r) => matches.some((m) => m.round === r && !m.winner_id)) ?? rounds[0]);
+  return (
+    <>
+      <section className="section">
+        <div className="card-title"><Ic n="list" /><h2>{tr("Classificação", "Standings")}</h2></div>
+        <div className="table-wrap"><table className="rank-table">
+          <thead><tr><th className="num">#</th><th>{tr("Treinador", "Trainer")}</th><th className="num">{tr("Pts", "Pts")}</th><th className="num">{tr("J", "P")}</th><th className="num">{tr("V", "W")}</th><th className="num">{tr("D", "L")}</th>{t.best_of > 1 && <th className="num">{tr("Saldo", "Diff")}</th>}</tr></thead>
+          <tbody>{table.map((s, i) => (
+            <tr key={s.id} className={i < 3 && s.played ? `lg${i + 1}` : undefined}>
+              <td className="num"><b>{i + 1}</b></td><td><TrainerLink t={byId[s.id]} size={30} /></td>
+              <td className="num"><b className="pts">{s.pts}</b></td><td className="num">{s.played}</td><td className="num">{s.wins}</td><td className="num">{s.losses}</td>
+              {t.best_of > 1 && <td className="num">{s.gf - s.ga > 0 ? "+" : ""}{s.gf - s.ga}</td>}
+            </tr>
+          ))}</tbody>
+        </table></div>
+      </section>
+      <section className="section">
+        <div className="card-title"><Ic n="sword" /><h2>{tr("Rodadas", "Rounds")}</h2>{canEdit && <><span className="spacer" /><small className="muted">{tr("Clique numa partida para lançar o resultado.", "Click a match to record the result.")}</small></>}</div>
+        <div className="seg wrap" style={{ marginBottom: 12 }}>{rounds.map((r) => {
+          const ms = matches.filter((m) => m.round === r);
+          return <button key={r} className={r === round ? "on" : ""} onClick={() => setRound(r)}>{tr("Rodada", "Round")} {r} {ms.every((m) => m.winner_id) && <Ic n="check" />}</button>;
+        })}</div>
+        <div className="league-round">{matches.filter((m) => m.round === round).map((m) => <MatchBox key={m.id} m={m} byId={byId} canEdit={canEdit} onPick={onPick} />)}</div>
+      </section>
+    </>
+  );
+}
+
+// ================================================================== grupos + mata-mata
+function GroupsView({ t, parts, matches, byId, isAdmin, busy, onPick, onKnockout, onClearKnockout }: {
+  t: Tournament; parts: Participant[]; matches: Match[]; byId: Record<string, Trainer>; isAdmin: boolean; busy: boolean;
+  onPick: (m: Match) => void; onKnockout: (mode: "cross" | "random") => void; onClearKnockout: () => void;
+}) {
+  const tables = groupTables(parts, matches);
+  const gm = matches.filter((m) => m.stage === "group");
+  const ko = matches.filter((m) => m.stage === "ko");
+  const groupsDone = gm.length > 0 && gm.every((m) => m.winner_id);
+  const koStarted = ko.some((m) => m.winner_id && !m.is_bye);
+  const [mode, setMode] = useState<"cross" | "random">(t.ko_draw);
+  const [open, setOpen] = useState<number | null>(null);
+  const preview = useMemo(() => { try { return groupsDone && !ko.length && mode === "cross" ? knockoutSlots(t, parts, matches, "cross") : null; } catch { return null; } }, [groupsDone, ko.length, mode, t, parts, matches]);
+  const placeOf = (id: string | null) => { for (const { g, table } of tables) { const i = table.findIndex((s) => s.id === id); if (i >= 0) return `${i + 1}º ${groupLetter(g)}`; } return ""; };
+
+  return (
+    <>
+      <section className="section">
+        <div className="card-title"><Ic n="grid" /><h2>{tr("Fase de grupos", "Group stage")}</h2><span className="spacer" />
+          <small className="muted">{gm.filter((m) => m.winner_id).length}/{gm.length} {tr("partidas", "matches")} · {tr(`classificam ${t.qualifiers} por grupo`, `top ${t.qualifiers} per group qualify`)}</small></div>
+        <div className="group-grid">{tables.map(({ g, table }) => {
+          const ms = gm.filter((m) => m.group_no === g);
+          const done = ms.every((m) => m.winner_id);
+          return (
+            <div key={g} className="group-card">
+              <div className="gc-head"><span className="gc-letter">{groupLetter(g)}</span><b>{tr("Grupo", "Group")} {groupLetter(g)}</b><span className="spacer" />{done ? <span className="chip green"><Ic n="check" /> {tr("fechado", "done")}</span> : <small className="muted">{ms.filter((m) => m.winner_id).length}/{ms.length}</small>}</div>
+              <table className="gc-table">
+                <thead><tr><th className="num">#</th><th>{tr("Treinador", "Trainer")}</th><th className="num">{tr("Pts", "Pts")}</th><th className="num">{tr("V", "W")}</th><th className="num">{tr("D", "L")}</th>{t.best_of > 1 && <th className="num">{tr("Sd", "Df")}</th>}</tr></thead>
+                <tbody>{table.map((s, i) => (
+                  <tr key={s.id} className={i < t.qualifiers ? "q" : undefined}>
+                    <td className="num"><b>{i + 1}</b></td><td><TrainerLink t={byId[s.id]} size={26} /></td>
+                    <td className="num"><b className="pts">{s.pts}</b></td><td className="num">{s.wins}</td><td className="num">{s.losses}</td>
+                    {t.best_of > 1 && <td className="num">{s.gf - s.ga > 0 ? "+" : ""}{s.gf - s.ga}</td>}
+                  </tr>
+                ))}</tbody>
+              </table>
+              <button type="button" className="gc-toggle" onClick={() => setOpen(open === g ? null : g)}><Ic n={open === g ? "chev" : "right"} /> {open === g ? tr("Esconder partidas", "Hide matches") : tr(`Ver partidas (${ms.length})`, `Show matches (${ms.length})`)}</button>
+              {open === g && <div className="gc-matches">{ms.map((m) => <MatchBox key={m.id} m={m} byId={byId} canEdit={isAdmin && !ko.length} onPick={onPick} label={<>{tr("Rodada", "Round")} {m.round}</>} />)}</div>}
+            </div>
+          );
+        })}</div>
+        {isAdmin && ko.length > 0 && <p className="muted" style={{ fontSize: ".82rem", marginTop: 10 }}><Ic n="info" /> {tr("Para mudar um resultado dos grupos, desfaça o mata-mata primeiro.", "To change a group result, remove the knockout first.")}</p>}
+      </section>
+
+      <section className="section">
+        {ko.length ? (
+          <>
+            <Bracket matches={ko} byId={byId} canEdit={isAdmin} onPick={onPick} title={<>{tr("Mata-mata", "Knockout")} <span className="chip">{tr(KO_DRAW[t.ko_draw][0], KO_DRAW[t.ko_draw][1])}</span></>} />
+            {isAdmin && <div className="row" style={{ justifyContent: "flex-end", marginTop: 8 }}>
+              <ConfirmBtn msg={koStarted ? tr("Desfazer o mata-mata? Os resultados já lançados nele serão apagados.", "Remove the knockout? Results already recorded in it will be deleted.") : tr("Desfazer o mata-mata para sortear de novo?", "Remove the knockout to draw again?")} onConfirm={onClearKnockout}><Ic n="rotate" /> {tr("Desfazer mata-mata", "Remove knockout")}</ConfirmBtn>
+            </div>}
+          </>
+        ) : (
+          <div className="card ko-wait">
+            <div className="card-title"><Ic n="bracket" /><h2>{tr("Mata-mata", "Knockout")}</h2></div>
+            {!groupsDone ? <p className="muted" style={{ margin: 0 }}>{tr(`A chave sai quando todas as partidas dos grupos tiverem resultado. Os ${t.qualifiers} melhores de cada grupo se classificam.`, `The bracket is drawn once every group match has a result. The top ${t.qualifiers} of each group qualify.`)}</p>
+            : !isAdmin ? <p className="muted" style={{ margin: 0 }}>{tr("Fase de grupos encerrada. Aguardando o admin gerar a chave.", "Group stage over. Waiting for the admin to create the bracket.")}</p>
+            : <>
+              <p className="muted" style={{ marginTop: 0 }}>{tr("Fase de grupos encerrada! Escolha como montar a chave:", "Group stage over! Choose how to build the bracket:")}</p>
+              <div className="fmt-pick two">{(["cross", "random"] as const).map((k) => (
+                <button type="button" key={k} className={mode === k ? "on" : ""} onClick={() => setMode(k)}>
+                  <Ic n={k === "cross" ? "bracket" : "rotate"} /><b>{tr(KO_DRAW[k][0], KO_DRAW[k][1])}</b><small>{tr(KO_DRAW[k][2], KO_DRAW[k][3])}</small>
+                </button>
+              ))}</div>
+              {preview && <div className="ko-preview">{Array.from({ length: preview.length / 2 }, (_, i) => (
+                <div key={i} className="kp-pair"><span>{preview[i * 2] ? <><b>{byId[preview[i * 2]!]?.name}</b><small>{placeOf(preview[i * 2])}</small></> : <small>{tr("folga", "bye")}</small>}</span><i>×</i><span>{preview[i * 2 + 1] ? <><b>{byId[preview[i * 2 + 1]!]?.name}</b><small>{placeOf(preview[i * 2 + 1])}</small></> : <small>{tr("folga", "bye")}</small>}</span></div>
+              ))}</div>}
+              <div className="form-actions"><button className="btn primary" disabled={busy} onClick={() => onKnockout(mode)}><Ic n={mode === "cross" ? "bracket" : "rotate"} /> {mode === "cross" ? tr("Gerar chave cruzada", "Create crossed bracket") : tr("Sortear chave", "Draw bracket")}</button></div>
+            </>}
+          </div>
+        )}
+      </section>
+    </>
+  );
+}

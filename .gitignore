@@ -6,3 +6,6 @@ Thumbs.db
 .env
 *.log
 .vscode/
+dist/
+.env.local
+*.tsbuildinfo

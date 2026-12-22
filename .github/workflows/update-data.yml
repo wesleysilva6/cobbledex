@@ -39,9 +39,9 @@ jobs:
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add data img/icons img/items
+          git add public/data public/img/icons public/img/items
           # meta.json sempre muda (data do build); só commita se algo além dele mudou
-          if git diff --cached --quiet -- data img/icons img/items ':!data/meta.json'; then
+          if git diff --cached --quiet -- public/data public/img/icons public/img/items ':!public/data/meta.json'; then
             echo "Sem mudanças nos dados."
           else
             git commit -m "Atualiza dados do COBBLEVERSE"

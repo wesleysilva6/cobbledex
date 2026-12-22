@@ -25,7 +25,9 @@ import { buildStructures } from "./lib/structures.mjs";
 import { buildSummons, buildItemIcons, buildItemSources } from "./lib/extras.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
-const OUT = path.join(ROOT, "data");
+// o site (Vite) serve tudo de public/: dados em public/data, imagens em public/img
+const PUB = path.join(ROOT, "public");
+const OUT = path.join(PUB, "data");
 const CACHE = path.join(ROOT, ".cache");
 const SOURCE = process.env.DATA_SOURCE || "modrinth";
 // mods do pack que podem trazer espécies, spawns ou traduções
@@ -426,7 +428,7 @@ async function main() {
     fs.rmSync(path.join(OUT, f), { recursive: true, force: true });
   }
   fs.mkdirSync(OUT, { recursive: true });
-  fs.mkdirSync(path.join(ROOT, "img", "icons"), { recursive: true });
+  fs.mkdirSync(path.join(PUB, "img", "icons"), { recursive: true });
 
   // --- espécies
   const raw = loadSpecies(L);
@@ -469,7 +471,7 @@ async function main() {
   // --- modelos 3D, texturas e ícones
   // modelos/texturas/ícones só das camadas com licença que permite publicar (ver scripts/lib/licenses.mjs)
   const VA = V.view(assetAllowed);
-  buildLooks(VA, species, { root: ROOT, iconsOnly: process.env.SKIP_LOOKS === "1" });
+  buildLooks(VA, species, { root: PUB, iconsOnly: process.env.SKIP_LOOKS === "1" });
 
   // --- golpes
   const moveLearners = {};
@@ -564,7 +566,7 @@ async function main() {
   const berriesRaw = loadSimpleDir("berries");
   buildSummons(V, L, { jars: S.jars, structures, items, speciesIds: new Set(species.map((s) => s.id)) });
   buildItemSources(V, items, { structures, berriesRaw });
-  buildItemIcons(VA, items, { root: ROOT });
+  buildItemIcons(VA, items, { root: PUB });
 
   // --- fósseis, frutas
   const fossils = Object.entries(loadSimpleDir("fossils")).map(([k, v]) => ({ id: k, result: toId(String(v.result).split(" ")[0]), fossils: v.fossils }));
