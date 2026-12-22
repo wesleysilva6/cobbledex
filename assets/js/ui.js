@@ -1,6 +1,8 @@
 // Utilitários de interface: escape, tipos, imagens, nomes legíveis, selects personalizados.
 import { EN, t, tr } from "./i18n.js";
 import { ic } from "./icons.js";
+import { typeIcon, typeBadge } from "./typeicons.js";
+export { typeIcon, typeBadge };
 
 export const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -14,7 +16,7 @@ export const typeName = (tp) => (EN ? tp.charAt(0).toUpperCase() + tp.slice(1) :
 export const typeChip = (tp, link = true) => {
   const tag = link ? "a" : "span";
   const href = link ? ` href="#/pokedex?type=${tp}"` : "";
-  return `<${tag} class="type"${href} style="--tc:var(--t-${tp})">${esc(typeName(tp))}</${tag}>`;
+  return `<${tag} class="type"${href} style="--tc:var(--t-${tp})">${typeIcon(tp)}${esc(typeName(tp))}</${tag}>`;
 };
 export const types = (arr = []) => arr.map((tp) => typeChip(tp)).join(" ");
 export const typesPlain = (arr = []) => arr.map((tp) => typeChip(tp, false)).join(" ");
