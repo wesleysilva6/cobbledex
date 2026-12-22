@@ -19,7 +19,7 @@ export default function Ranking() {
   return (
     <>
       <PageHead title={tr("Ranking", "Ranking")} eyebrow="Arena" lead={tr(`Quem é o grande Mestre Pokémon? Pontos somados de ${finished} torneio(s) encerrado(s).`, `Who is the great Pokémon Master? Points from ${finished} finished tournament(s).`)} />
-      {!rows.length ? <EmptyBox icon="medal">{tr("Ainda não há treinadores. Cadastre na área de admin.", "No trainers yet. Register them in the admin area.")}</EmptyBox> : <>
+      {!rows.length ? <EmptyBox icon="medal">{tr("Ainda não há treinadores. O admin cadastra pela tela de Treinadores.", "No trainers yet. The admin registers them on the Trainers page.")}</EmptyBox> : <>
         {podium.length > 0 && podium[0].points > 0 && (
           <div className="podium">
             {[1, 0, 2].map((i) => podium[i] && (
