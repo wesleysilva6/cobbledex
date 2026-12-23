@@ -1,4 +1,5 @@
-// Imagens para compartilhar (ranking geral e campeão do torneio), desenhadas em <canvas>, e o modal de compartilhar.
+// Imagens para compartilhar desenhadas em <canvas> (base + ranking e campeão), o modal e o botão de compartilhar.
+// As outras imagens (partida, chave, draft, hall, estatísticas, treinador…) ficam em cards.ts e usam estas peças.
 import { useEffect, useState } from "react";
 import { tr, locale } from "../lib/i18n";
 import { Ic } from "../lib/icons";
@@ -6,20 +7,20 @@ import { toast, typeName } from "../lib/ui";
 import { Modal, initials } from "./parts";
 import type { RankRow, Tournament, Trainer } from "./api";
 
-const W = 1080, H = 1350;
-const DISPLAY = '"Bricolage Grotesque", system-ui, sans-serif';
-const BODY = "Inter, system-ui, sans-serif";
-const MONO = '"JetBrains Mono", ui-monospace, monospace';
-const C = { bg: "#0c1017", panel: "#151c29", panel2: "#1b2333", line: "#273149", text: "#ecebe4", text2: "#c3c7d2", muted: "#8790a5", gold: "#f7c548", silver: "#c9d1de", bronze: "#d99a5b", accent: "#ff5a4e" };
+export const W = 1080, H = 1350;
+export const DISPLAY = '"Bricolage Grotesque", system-ui, sans-serif';
+export const BODY = "Inter, system-ui, sans-serif";
+export const MONO = '"JetBrains Mono", ui-monospace, monospace';
+export const C = { bg: "#0c1017", panel: "#151c29", panel2: "#1b2333", line: "#273149", text: "#ecebe4", text2: "#c3c7d2", muted: "#8790a5", gold: "#f7c548", silver: "#c9d1de", bronze: "#d99a5b", accent: "#ff5a4e" };
 const CROWN = new Path2D("m3 8 4 4 5-7 5 7 4-4-2 11H5z");
 
-type Person = Pick<Trainer, "name" | "photo_url" | "types">;
+export type Person = Pick<Trainer, "name" | "photo_url" | "types">;
 
 const cssVar = (name: string) => getComputedStyle(document.documentElement).getPropertyValue(name).trim();
-const typeColor = (tp?: string) => (tp && cssVar(`--t-${tp}`)) || cssVar("--t-normal");
+export const typeColor = (tp?: string) => (tp && cssVar(`--t-${tp}`)) || cssVar("--t-normal");
 
 /** Carrega a foto com CORS. Se o servidor não liberar, volta null e desenhamos as iniciais (como o <Avatar>). */
-function loadImg(url: string | null): Promise<HTMLImageElement | null> {
+export function loadImg(url: string | null): Promise<HTMLImageElement | null> {
   if (!url) return Promise.resolve(null);
   return new Promise((res) => {
     const img = new Image();
@@ -30,20 +31,21 @@ function loadImg(url: string | null): Promise<HTMLImageElement | null> {
   });
 }
 
-async function setup() {
+export async function setup(w = W, h = H) {
   await Promise.all([`800 80px ${DISPLAY}`, `600 30px ${BODY}`, `700 30px ${MONO}`].map((f) => document.fonts.load(f)));
   const cv = document.createElement("canvas");
-  cv.width = W; cv.height = H;
+  cv.width = w; cv.height = h;
   const ctx = cv.getContext("2d");
   if (!ctx) throw new Error(tr("Seu navegador não conseguiu gerar a imagem (canvas indisponível).", "Your browser couldn't create the image (canvas unavailable)."));
   return { cv, ctx };
 }
 
-function toBlob(cv: HTMLCanvasElement): Promise<Blob> {
+export function toBlob(cv: HTMLCanvasElement): Promise<Blob> {
   return new Promise((res, rej) => cv.toBlob((b) => (b ? res(b) : rej(new Error(tr("Falha ao gerar a imagem.", "Failed to create the image.")))), "image/png"));
 }
 
-function background(ctx: CanvasRenderingContext2D, glow: string) {
+export function background(ctx: CanvasRenderingContext2D, glow: string) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
   ctx.fillStyle = C.bg; ctx.fillRect(0, 0, W, H);
   const blob = (x: number, y: number, r: number, color: string) => {
     const g = ctx.createRadialGradient(x, y, 0, x, y, r);
@@ -58,7 +60,7 @@ function background(ctx: CanvasRenderingContext2D, glow: string) {
 }
 
 /** Corta o texto com "…" para caber em `max` px. */
-function fit(ctx: CanvasRenderingContext2D, text: string, max: number) {
+export function fit(ctx: CanvasRenderingContext2D, text: string, max: number) {
   if (ctx.measureText(text).width <= max) return text;
   let s = text;
   while (s.length > 1 && ctx.measureText(s + "…").width > max) s = s.slice(0, -1);
@@ -66,14 +68,14 @@ function fit(ctx: CanvasRenderingContext2D, text: string, max: number) {
 }
 
 /** Diminui a fonte até o texto caber, sem passar de `min`; aí corta com "…". */
-function fitText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, max: number, weight: number, size: number, family: string, min = size * 0.55) {
+export function fitText(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, max: number, weight: number, size: number, family: string, min = size * 0.55) {
   let s = size;
   ctx.font = `${weight} ${s}px ${family}`;
   while (s > min && ctx.measureText(text).width > max) { s -= 2; ctx.font = `${weight} ${s}px ${family}`; }
   ctx.fillText(fit(ctx, text, max), x, y);
 }
 
-function crown(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, color = C.gold) {
+export function crown(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: number, color = C.gold) {
   ctx.save();
   ctx.translate(cx - size / 2, cy - size / 2);
   ctx.scale(size / 24, size / 24);
@@ -82,7 +84,7 @@ function crown(ctx: CanvasRenderingContext2D, cx: number, cy: number, size: numb
   ctx.restore();
 }
 
-function avatar(ctx: CanvasRenderingContext2D, t: Person, img: HTMLImageElement | null, cx: number, cy: number, r: number, ring?: string) {
+export function avatar(ctx: CanvasRenderingContext2D, t: Person, img: HTMLImageElement | null, cx: number, cy: number, r: number, ring?: string) {
   const ringW = Math.max(4, r * 0.09);
   const c1 = typeColor(t.types[0]), c2 = t.types[1] ? typeColor(t.types[1]) : c1;
   ctx.save();
@@ -105,13 +107,14 @@ function avatar(ctx: CanvasRenderingContext2D, t: Person, img: HTMLImageElement 
   ctx.restore();
 }
 
-function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, fill: string, stroke?: string) {
+export function roundRect(ctx: CanvasRenderingContext2D, x: number, y: number, w: number, h: number, r: number, fill: string, stroke?: string) {
   ctx.beginPath(); ctx.roundRect(x, y, w, h, r);
   ctx.fillStyle = fill; ctx.fill();
   if (stroke) { ctx.strokeStyle = stroke; ctx.lineWidth = 2; ctx.stroke(); }
 }
 
-function footer(ctx: CanvasRenderingContext2D, right: string) {
+export function footer(ctx: CanvasRenderingContext2D, right: string) {
+  const W = ctx.canvas.width, H = ctx.canvas.height;
   ctx.textBaseline = "alphabetic";
   ctx.fillStyle = C.text; ctx.textAlign = "left"; ctx.font = `800 34px ${DISPLAY}`;
   ctx.fillText("CobbleDex", 64, H - 62);
@@ -119,7 +122,7 @@ function footer(ctx: CanvasRenderingContext2D, right: string) {
   ctx.fillText(fit(ctx, right, 640), W - 64, H - 64);
 }
 
-const today = () => new Date().toLocaleDateString(locale, { day: "2-digit", month: "long", year: "numeric" });
+export const today = () => new Date().toLocaleDateString(locale, { day: "2-digit", month: "long", year: "numeric" });
 
 // ------------------------------------------------------------------ ranking geral
 export async function rankingImage(rows: RankRow[]): Promise<Blob> {
@@ -309,6 +312,12 @@ export function ShareModal({ title, filename, render, caption: initialCaption, o
     try { await navigator.clipboard.writeText(caption); toast(tr("Legenda copiada!", "Caption copied!")); }
     catch (x) { setErr((x as Error).message); }
   };
+  const canCopyImg = !!file && typeof ClipboardItem !== "undefined" && !!navigator.clipboard?.write;
+  const copyImg = async () => {
+    if (!file) return;
+    try { await navigator.clipboard.write([new ClipboardItem({ "image/png": file })]); toast(tr("Imagem copiada! É só colar no Discord ou WhatsApp.", "Image copied! Paste it into Discord or WhatsApp.")); }
+    catch (x) { setErr((x as Error).message); }
+  };
 
   return (
     <Modal title={title} onClose={onClose} wide>
@@ -323,10 +332,25 @@ export function ShareModal({ title, filename, render, caption: initialCaption, o
         <div className="form-actions">
           {initialCaption !== undefined && <button type="button" className="btn ghost" onClick={copy} disabled={!caption}><Ic n="copy" /> {tr("Copiar legenda", "Copy caption")}</button>}
           <span className="spacer" />
+          {canCopyImg && <button type="button" className="btn" onClick={copyImg}><Ic n="copy" /> {tr("Copiar imagem", "Copy image")}</button>}
           <button type="button" className="btn" onClick={download} disabled={!url}><Ic n="download" /> {tr("Baixar", "Download")}</button>
           {canShare && <button type="button" className="btn primary" onClick={share}><Ic n="share" /> {tr("Compartilhar", "Share")}</button>}
         </div>
       </div>
     </Modal>
   );
+}
+
+/** Nome de arquivo a partir de um texto ("Copa Kanto" → "copa-kanto"). */
+export const slug = (s: string) => s.normalize("NFD").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "cobbledex";
+
+/** Botão que abre o modal com a imagem gerada na hora. `label=""` deixa só o ícone. */
+export function ShareBtn({ title, filename, render, caption, label, className = "btn sm" }: {
+  title: string; filename: string; render: () => Promise<Blob>; caption?: string | (() => string); label?: string; className?: string;
+}) {
+  const [open, setOpen] = useState(false);
+  return <>
+    <button type="button" className={className} onClick={(e) => { e.stopPropagation(); setOpen(true); }} title={title} aria-label={title}><Ic n="share" />{label !== "" && <> {label ?? tr("Compartilhar", "Share")}</>}</button>
+    {open && <ShareModal title={title} filename={filename} render={render} caption={typeof caption === "function" ? caption() : caption} onClose={() => setOpen(false)} />}
+  </>;
 }

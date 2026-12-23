@@ -21,6 +21,8 @@ export type Tournament = {
   self_teams: boolean;
   /** draft antes de cada partida: "team" (bane do time do outro) ou "open" (escolhe de todos); null = sem draft */
   draft_mode: DraftMode | null; draft_bans: number; draft_picks: number;
+  /** segundos por vez no draft (0 = sem tempo) */
+  draft_timer: number;
 };
 export type Season = { id: string; name: string; starts_on: string; ends_on: string | null; champion_id: string | null; created_at: string };
 export type Match = {
@@ -435,8 +437,8 @@ export function predictionTable(preds: Pick<Prediction, "match_id" | "trainer_id
 export type DraftMode = "team" | "open";
 export type Side = "a" | "b";
 export type DraftStep = { s: Side; k: "ban" | "pick" };
-/** t = de qual time o Pokémon sai (no modo livre é o próprio lado). */
-export type DraftAction = DraftStep & { m: string; t: Side };
+/** t = de qual time o Pokémon sai (no modo livre é o próprio lado). Sem `m`: ban perdido porque acabou o tempo; `auto`: feito pelo cronômetro. */
+export type DraftAction = DraftStep & { m?: string; t: Side; auto?: boolean };
 export type Draft = {
   match_id: string; tournament_id: string; mode: DraftMode; steps: DraftStep[]; actions: DraftAction[];
   status: "open" | "done"; created_at: string; updated_at: string;
@@ -472,6 +474,7 @@ export function draftView(d: Pick<Draft, "mode" | "steps" | "actions">, teams: R
   const picks: Record<Side, string[]> = { a: [], b: [] }, bansBy: Record<Side, string[]> = { a: [], b: [] };
   const taken: Record<Side, Set<string>> = { a: new Set(), b: new Set() };
   for (const x of d.actions) {
+    if (!x.m) continue; // ban perdido no tempo
     (x.k === "pick" ? picks : bansBy)[x.s].push(x.m);
     if (d.mode === "team") taken[x.t].add(x.m); else { taken.a.add(x.m); taken.b.add(x.m); }
   }

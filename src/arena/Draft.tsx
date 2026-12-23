@@ -1,17 +1,19 @@
 // Draft ao vivo antes da partida: os dois jogadores (com o PIN) banem e escolhem Pokémon na vez de cada um.
 // Todo mundo com a página aberta vê as ações na hora (Supabase Realtime).
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link, useParams } from "react-router-dom";
 import { tr } from "../lib/i18n";
 import { Ic } from "../lib/icons";
 import { EmptyBox, PageLoading, ErrorBox, MonImg, norm, dexNum, toast } from "../lib/ui";
 import { useAsync, getDex, type Mon } from "../lib/data";
 import {
-  useAuth, useLive, getMatch, getTournament, listParticipants, listTrainers, getDraft, draftStart, draftAct, draftUndo, draftReset,
+  useAuth, useLive, getMatch, getTournament, listParticipants, listTrainers, getDraft, draftStart, draftAct, draftUndo, draftReset, draftTimeout,
   draftView, draftSteps, teamIssues, type Side, type Trainer, type DraftStep,
 } from "./api";
 import { Avatar, ConfirmBtn } from "./parts";
 import { WhoAmI, useMe } from "./me";
+import { ShareBtn, slug } from "./share";
+import { draftImage, draftCaption } from "./cards";
 
 const stepLabel = (x: DraftStep) => (x.k === "ban" ? tr("bane", "bans") : tr("escolhe", "picks"));
 
@@ -65,6 +67,18 @@ export default function DraftPage() {
     ? v.pool.map((x) => byDex[x]).filter(Boolean)
     : dex.filter((d) => d.impl && !v.taken.a.has(d.id) && !teamIssues(rules, [d.id], byDex).length && (!n || norm(d.name).includes(n) || String(d.num) === n)).slice(0, n ? 60 : 36);
   const verb = v.next?.k === "ban" ? tr("banir", "ban") : tr("escolher", "pick");
+  /** Acabou o tempo: avisa o banco (que confere o prazo). Ban é perdido; escolha sai aleatória entre os permitidos. */
+  const onExpire = async () => {
+    if (!v.next) return;
+    const allowed = v.next.k === "ban" ? [] : v.pool ?? dex.filter((d) => d.impl && !v.taken.a.has(d.id) && !teamIssues(rules, [d.id], byDex).length).map((d) => d.id);
+    for (let i = 0; i < 20; i++) {
+      const mon = v.next.k === "ban" ? null : allowed[Math.floor(Math.random() * allowed.length)] ?? null;
+      const code = await draftTimeout(m.id, mon).catch(() => "error");
+      if (code === "not_yet" || code === "taken") { await new Promise((r) => setTimeout(r, 1500)); continue; }
+      break;
+    }
+    reload();
+  };
 
   const sideCard = (s: Side, tt: Trainer | undefined) => {
     const lineup = v.lineup[s];
@@ -103,7 +117,13 @@ export default function DraftPage() {
         <p className="lead">{mode === "open"
           ? tr("Os dois banem e escolhem Pokémon de toda a Pokédex (respeitando as regras do torneio), um de cada vez. O que um pega o outro não pode pegar.", "Both ban and pick Pokémon from the whole Pokédex (following the tournament rules), one at a time. What one takes, the other can't.")
           : tr("Cada um bane Pokémon do time cadastrado do adversário e depois escolhe quem leva, um de cada vez.", "Each bans Pokémon from the opponent's recorded team, then picks who to bring, one at a time.")}</p>
-      </div></header>
+      </div>
+      {draft && A && B && draft.actions.length > 0 && <div className="tour-admin">
+        <ShareBtn title={tr("Compartilhar draft", "Share draft")} filename={`draft-${slug(A.name)}-x-${slug(B.name)}.png`}
+          render={() => draftImage({ tName: t.name, A, B, view: v, mode: mode || "team", dex: byDex, done: draft.status === "done" })}
+          caption={() => draftCaption(t.name, A.name, B.name, draft.status === "done", m.id)} />
+      </div>}
+      </header>
 
       {!isAdmin && <WhoAmI trainers={trainers} hint={tr("Vai jogar essa partida? Entre com seu PIN para fazer o seu draft.", "Playing this match? Sign in with your PIN to draft.")} />}
 
@@ -111,9 +131,11 @@ export default function DraftPage() {
         {steps.map((x, i) => {
           const act = draft?.actions[i];
           const done = !!act, cur = draft?.status === "open" && i === v.idx;
-          return <span key={i} className={`dr-step ${x.k}${done ? " done" : ""}${cur ? " cur" : ""}`} title={`${name(x.s)} ${stepLabel(x)}`}>
+          const title = act?.auto ? (act.m ? tr(`${name(x.s)}: escolhido no tempo esgotado`, `${name(x.s)}: auto-picked when time ran out`) : tr(`${name(x.s)} perdeu o ban (tempo esgotado)`, `${name(x.s)} lost the ban (time ran out)`)) : `${name(x.s)} ${stepLabel(x)}`;
+          return <span key={i} className={`dr-step ${x.k}${done ? " done" : ""}${cur ? " cur" : ""}${act?.auto ? " auto" : ""}`} title={title}>
             <small>{x.s.toUpperCase()} {x.k === "ban" ? "ban" : "pick"}</small>
-            {act && byDex[act.m] ? <MonImg p={byDex[act.m]} alt={byDex[act.m].name} /> : <i>{i + 1}</i>}
+            {act?.m && byDex[act.m] ? <MonImg p={byDex[act.m]} alt={byDex[act.m].name} /> : act ? <i>—</i> : <i>{i + 1}</i>}
+            {act?.auto && <em className="dr-auto"><Ic n="clock" /></em>}
           </span>;
         })}
       </section>
@@ -132,6 +154,8 @@ export default function DraftPage() {
           : <div className={`dr-status${myTurn ? " mine" : ""}`}>
               <small>{tr("Agora", "Now")}</small>
               <b>{myTurn ? tr(`Sua vez de ${verb}!`, `Your turn to ${verb}!`) : `${name(v.next!.s)} ${stepLabel(v.next!)}`}</b>
+              {t.draft_timer > 0 && <TurnClock deadline={new Date(draft.updated_at).getTime() + t.draft_timer * 1000} total={t.draft_timer} stepKey={`${draft.match_id}:${draft.actions.length}`} onExpire={onExpire}
+                hint={v.next!.k === "ban" ? tr("Se acabar, perde o ban.", "If it runs out, the ban is lost.") : tr("Se acabar, sai um Pokémon aleatório.", "If it runs out, a random Pokémon is picked.")} />}
               <small className="muted">{v.idx + 1}/{steps.length}</small>
             </div>}
           {isAdmin && draft && <div className="dr-admin">
@@ -165,5 +189,27 @@ export default function DraftPage() {
         </section>
       )}
     </>
+  );
+}
+
+/** Contagem regressiva da vez; ao zerar chama onExpire uma vez por ação (todas as páginas abertas tentam, o banco aceita só a primeira). */
+function TurnClock({ deadline, total, stepKey, hint, onExpire }: { deadline: number; total: number; stepKey: string; hint: string; onExpire: () => void }) {
+  const [now, setNow] = useState(Date.now());
+  useEffect(() => { const iv = setInterval(() => setNow(Date.now()), 250); return () => clearInterval(iv); }, []);
+  const fired = useRef("");
+  const cb = useRef(onExpire);
+  cb.current = onExpire;
+  useEffect(() => {
+    const to = setTimeout(() => { if (fired.current === stepKey) return; fired.current = stepKey; cb.current(); }, Math.max(0, deadline - Date.now() + 400 + Math.random() * 1200));
+    return () => clearTimeout(to);
+  }, [deadline, stepKey]);
+  const left = Math.max(0, Math.ceil((deadline - now) / 1000));
+  const pct = Math.max(0, Math.min(100, ((deadline - now) / (total * 1000)) * 100));
+  return (
+    <div className={`dr-clock${left <= 10 ? " low" : ""}`} role="timer" aria-live="off">
+      <b>{Math.floor(left / 60)}:{String(left % 60).padStart(2, "0")}</b>
+      <span className="dr-clock-bar"><i style={{ width: `${pct}%` }} /></span>
+      <small>{left ? hint : tr("Tempo esgotado…", "Time's up…")}</small>
+    </div>
   );
 }

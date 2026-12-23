@@ -8,6 +8,8 @@ import { useAsync, dexById } from "../lib/data";
 import { listTournaments, allParticipations, allMatches, listTrainers, listSeasons, currentSeason, usageCounts, typeWinRates, rivalries, nemesis, victim, type Trainer } from "./api";
 import { Avatar, TrainerLink } from "./parts";
 import { HBars } from "./charts";
+import { ShareBtn } from "./share";
+import { rivalriesImage, typeRatesImage, usageImage } from "./cards";
 
 const pct = (a: number, b: number) => (b ? Math.round((a / b) * 100) : 0);
 
@@ -52,7 +54,9 @@ export default function Stats() {
       {!matches.length && !parts.some((p) => p.team.length) ? <EmptyBox icon="chart">{tr("Ainda não tem partidas nem times registrados nesse período.", "No matches or teams recorded in this period yet.")}</EmptyBox> : <>
         <div className="grid cols-2">
           <section className="card">
-            <div className="card-title"><Ic n="ball" /><h2>{tr("Pokémon mais usados", "Most used Pokémon")}</h2></div>
+            <div className="card-title"><Ic n="ball" /><h2>{tr("Pokémon mais usados", "Most used Pokémon")}</h2><span className="spacer" />
+              {usage.length > 0 && <ShareBtn className="btn ghost sm" label="" title={tr("Compartilhar Pokémon mais usados", "Share most used Pokémon")} filename="pokemon-mais-usados.png" render={() => usageImage(usage.filter(([id]) => dex[id]), dex)}
+                caption={() => [tr("📊 Pokémon mais usados na Arena", "📊 Most used Pokémon in the Arena"), ...usage.slice(0, 5).map(([id, c], i) => `${i + 1}. ${dex[id]?.name || id} (${c})`), "", `${location.origin}/stats`].join("\n")} />}</div>
             {usage.length ? <HBars ariaLabel={tr("Pokémon mais usados", "Most used Pokémon")} rows={usage.filter(([id]) => dex[id]).map(([id, c]) => ({
               key: id, value: c, text: String(c),
               label: <Link to={`/pokemon/${id}`} className="hb-mon"><MonImg p={dex[id]} />{dex[id].name}</Link>,
@@ -60,7 +64,9 @@ export default function Stats() {
             }))} /> : <p className="muted">{tr("Quando os times forem registrados nos torneios, aparecem aqui.", "Once teams are recorded in tournaments, they show up here.")}</p>}
           </section>
           <section className="card">
-            <div className="card-title"><Ic n="flame" /><h2>{tr("Vitórias por tipo", "Wins by type")}</h2></div>
+            <div className="card-title"><Ic n="flame" /><h2>{tr("Vitórias por tipo", "Wins by type")}</h2><span className="spacer" />
+              {types.length > 0 && <ShareBtn className="btn ghost sm" label="" title={tr("Compartilhar vitórias por tipo", "Share wins by type")} filename="vitorias-por-tipo.png" render={() => typeRatesImage(types)}
+                caption={() => [tr("🔥 Aproveitamento por tipo na Arena", "🔥 Win rate by type in the Arena"), ...types.slice(0, 5).map((r) => `${typeName(r.type)}: ${pct(r.wins, r.played)}% (${r.wins}/${r.played})`), "", `${location.origin}/stats`].join("\n")} />}</div>
             {types.length ? <>
               <HBars ariaLabel={tr("Aproveitamento por tipo", "Win rate by type")} max={100} rows={types.map((r) => ({
                 key: r.type, value: pct(r.wins, r.played), text: `${pct(r.wins, r.played)}%`,
@@ -73,7 +79,9 @@ export default function Stats() {
         </div>
 
         <section className="card section">
-          <div className="card-title"><Ic n="versus" /><h2>{tr("Maiores rivalidades", "Biggest rivalries")}</h2></div>
+          <div className="card-title"><Ic n="versus" /><h2>{tr("Maiores rivalidades", "Biggest rivalries")}</h2><span className="spacer" />
+            {rivals.length > 0 && <ShareBtn className="btn ghost sm" label="" title={tr("Compartilhar rivalidades", "Share rivalries")} filename="rivalidades.png" render={() => rivalriesImage(rivals, byId)}
+              caption={() => [tr("⚔️ Maiores rivalidades da Arena", "⚔️ Biggest rivalries in the Arena"), ...rivals.slice(0, 5).map((r) => `${byId[r.a]?.name} ${r.aw} × ${r.bw} ${byId[r.b]?.name}`), "", `${location.origin}/stats`].join("\n")} />}</div>
           {rivals.length ? <div className="rival-grid">{rivals.map((r) => (
             <Link key={r.a + r.b} to={`/versus?a=${r.a}&b=${r.b}`} className="rival">
               <span className="rv-side"><Avatar t={byId[r.a]} size={40} /><b>{byId[r.a]?.name || "?"}</b></span>

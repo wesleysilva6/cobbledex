@@ -137,6 +137,11 @@ export const getDraft = (matchId: string) => q<Draft[]>(supabase.from("drafts").
 /** Admin começa sem PIN (trainer null); o treinador da partida começa com o PIN. */
 export const draftStart = (trainer: string | null, pin: string, matchId: string) => withPin("draft_start", { p_trainer: trainer, p_pin: pin, p_match: matchId });
 export const draftAct = (trainer: string | null, pin: string, matchId: string, mon: string) => withPin("draft_act", { p_trainer: trainer, p_pin: pin, p_match: matchId, p_mon: mon });
+/** Acabou o tempo da vez: o banco confere o prazo; ban é perdido e escolha usa `mon` (sorteado por quem avisou). */
+export async function draftTimeout(matchId: string, mon: string | null) {
+  const code = await q<string>(supabase.rpc("draft_timeout", { p_match: matchId, p_mon: mon }));
+  return code;
+}
 export const draftUndo = (d: Draft) => q(supabase.from("drafts").update({ actions: d.actions.slice(0, -1), status: "open", updated_at: new Date().toISOString() }).eq("match_id", d.match_id).select());
 export const draftReset = (matchId: string) => q(supabase.from("drafts").delete().eq("match_id", matchId).select());
 

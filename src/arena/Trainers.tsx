@@ -5,8 +5,10 @@ import { tr, locale } from "../lib/i18n";
 import { Ic } from "../lib/icons";
 import { PageHead, EmptyBox, PageLoading, ErrorBox, SearchInput, norm, MonImg, cssVars, TYPES, typeName, Select } from "../lib/ui";
 import { useAsync, dexById } from "../lib/data";
-import { listTrainers, getTrainer, listRanking, listTournaments, allParticipations, allMatches, listSeasons, listCompletions, sortRanking, nemesis, victim, perTournament, supabase, q, useAuth, type Trainer } from "./api";
+import { listTrainers, getTrainer, listRanking, listTournaments, allParticipations, allMatches, listSeasons, listCompletions, sortRanking, nemesis, victim, perTournament, medalTable, winStreaks, supabase, q, useAuth, type Trainer } from "./api";
 import { WLBars } from "./charts";
+import { ShareBtn, slug } from "./share";
+import { trainerImage } from "./cards";
 import { badgesFor } from "./badges";
 import { Avatar, ElementChips, Modal, TrainerForm, ConfirmBtn, TeamStrip } from "./parts";
 
@@ -111,10 +113,16 @@ export function TrainerPage() {
           {t.nickname && <div className="mono muted">@{t.nickname}</div>}
           <div className="row" style={{ marginTop: 10 }}><ElementChips types={t.types} />{!t.active && <span className="chip">{tr("inativo", "inactive")}</span>}</div>
           {t.bio && <p className="th-bio">“{t.bio}”</p>}
-          {isAdmin && <div className="row" style={{ marginTop: 12 }}>
+          <div className="row" style={{ marginTop: 12 }}>
+            <ShareBtn title={tr(`Compartilhar cartão de ${t.name}`, `Share ${t.name}'s card`)} filename={`treinador-${slug(t.name)}.png`}
+              render={() => trainerImage({ t, rank: pos, row: r ?? { ...t, points: 0, titles: 0, runner_ups: 0, thirds: 0, wins: 0, losses: 0, challenges: 0 }, medals: medalTable(tours, seasons).find((x) => x.id === t.id), streak: winStreaks(everyMatch).find((x) => x.id === t.id),
+                nemesis: nem && byId[nem.id] ? { t: byId[nem.id], n: nem.losses } : null, victim: vic && byId[vic.id] ? { t: byId[vic.id], n: vic.wins } : null })}
+              caption={() => [tr(`🎴 Cartão de treinador: ${t.name}`, `🎴 Trainer card: ${t.name}`), tr(`#${pos || "—"} no ranking · ${r?.points ?? 0} pts · ${r?.titles ?? 0} título(s) · ${r?.wins ?? 0}V–${r?.losses ?? 0}D`, `#${pos || "—"} in ranking · ${r?.points ?? 0} pts · ${r?.titles ?? 0} title(s) · ${r?.wins ?? 0}W–${r?.losses ?? 0}L`), "", `${location.origin}/trainer/${t.id}`].join("\n")} />
+          {isAdmin && <>
             <button className="btn sm" onClick={() => setEditing(true)}><Ic n="edit" /> {tr("Editar", "Edit")}</button>
             <ConfirmBtn msg={tr(`Apagar ${t.name}? As partidas dele ficam sem nome.`, `Delete ${t.name}? Their matches will lose the name.`)} onConfirm={del}><Ic n="trash" /> {tr("Apagar", "Delete")}</ConfirmBtn>
-          </div>}
+          </>}
+          </div>
         </div>
         {fav && <Link to={`/pokemon/${fav.id}`} className="th-fav" title={fav.name}><MonImg p={fav} alt={fav.name} /><small>{tr("Parceiro", "Partner")}</small><b>{fav.name}</b></Link>}
       </section>

@@ -931,3 +931,29 @@ a.up-item:hover { border-color: var(--line-2); color: var(--text); }
   .dr-board { grid-template-columns: 1fr; }
   .dr-mid { position: static; order: -1; }
 }
+
+/* ===== Arena 6: compartilhar de tudo + cronômetro do draft ===== */
+.mb-foot { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; padding: 0 10px 7px; }
+.mb-foot .mb-draft { margin: 0; }
+.mb-share-wrap { margin-left: auto; display: inline-flex; }
+.mb-share { display: inline-grid; place-items: center; width: 24px; height: 22px; padding: 0; border-radius: 999px; color: var(--muted); background: var(--bg-2); border: 1px solid var(--line); cursor: pointer; transition: color .15s, border-color .15s; }
+.mb-share svg { width: 12px; height: 12px; }
+.mb-share:hover, .mb-share:focus-visible { color: var(--text); border-color: var(--line-2); }
+.hr-share { display: inline-grid; place-items: center; width: 28px; height: 28px; margin-left: auto; padding: 0; border-radius: 8px; color: var(--muted); background: transparent; border: 1px solid transparent; cursor: pointer; transition: color .15s, border-color .15s, background .15s; }
+.hr-head .hr-share svg { width: 14px; height: 14px; color: currentColor; }
+.hr-share:hover, .hr-share:focus-visible { color: var(--text); border-color: var(--line); background: var(--bg-2); }
+.card-title .btn.sm:has(> svg:only-child) { padding-inline: 8px; }
+@media (max-width: 640px) { .hide-sm { display: none; } }
+
+.dr-clock { display: flex; flex-direction: column; align-items: center; gap: 6px; width: 100%; max-width: 220px; }
+.dr-clock b { font: 800 2rem/1 var(--mono); letter-spacing: .02em; color: var(--text); font-variant-numeric: tabular-nums; }
+.dr-clock-bar { width: 100%; height: 6px; border-radius: 999px; background: var(--bg-2); overflow: hidden; }
+.dr-clock-bar > i { display: block; height: 100%; border-radius: inherit; background: var(--teal); transition: width .25s linear; }
+.dr-clock.low b { color: var(--accent); animation: dr-pulse 1s ease-in-out infinite; }
+.dr-clock.low .dr-clock-bar > i { background: var(--accent); }
+@keyframes dr-pulse { 50% { opacity: .55; } }
+@media (prefers-reduced-motion: reduce) { .dr-clock.low b { animation: none; } }
+.dr-step { position: relative; }
+.dr-step.auto { border-style: dashed; }
+.dr-auto { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--panel-2, var(--bg-2)); border: 1px solid var(--line-2); color: var(--gold); font-style: normal; }
+.dr-auto svg { width: 11px; height: 11px; }

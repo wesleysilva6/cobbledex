@@ -1,9 +1,9 @@
 // Prévias de link (WhatsApp, Discord, Telegram…): os robôs não rodam o React, então para eles a página
 // já sai com título, descrição e imagem do torneio/treinador. Para gente de verdade nada muda.
 import { next } from "@vercel/functions";
-import { sb, sortRanking, esc, uuid, monName, TYPE_PT, FORMAT_PT, STATUS_PT, type Trainer, type Tournament, type RankRow } from "./api/_lib.js";
+import { sb, sortRanking, esc, uuid, monName, medalLeaders, bolaoLeaders, usageTop, draftLineup, TYPE_PT, FORMAT_PT, STATUS_PT, type Trainer, type Tournament, type RankRow, type DraftRow } from "./api/_lib.js";
 
-export const config = { matcher: ["/tournament/:path*", "/trainer/:path*", "/ranking", "/versus", "/team"] };
+export const config = { matcher: ["/tournament/:path*", "/trainer/:path*", "/ranking", "/versus", "/team", "/hall", "/draft/:path*", "/stats", "/bolao"] };
 
 const BOT = /bot|crawl|spider|slurp|facebookexternalhit|facebookcatalog|whatsapp|telegram|discord|twitter|slack|linkedin|embedly|preview|skype|vkshare|pinterest|redditbot|applebot|google-inspectiontool|mastodon|signal/i;
 type Meta = { title: string; desc: string; image: string };
@@ -45,6 +45,31 @@ async function metaFor(url: URL): Promise<Meta | null> {
     const mons = (url.searchParams.get("t") || "").split(",").filter((x) => /^[a-z0-9_-]{1,40}$/.test(x)).slice(0, 6);
     if (!mons.length) return null;
     return { title: `Time: ${mons.map(monName).join(", ")}`, desc: "Fraquezas, resistências e cobertura de tipos no Montador de time da CobbleDex.", image: og(`t=team&m=${mons.join(",")}`) };
+  }
+  if (kind === "hall") {
+    const { finished, rows } = await medalLeaders();
+    const top = rows.slice(0, 3);
+    const names = top.length ? Object.fromEntries((await sb<Trainer[]>(`trainers?id=in.(${top.map((r) => r.id).join(",")})&select=id,name`)).map((x) => [x.id, x.name])) : {};
+    return { title: "Hall da Fama — CobbleDex Arena", desc: top.length ? `${finished} torneio(s) decidido(s) · ${top.map((r) => `🏆 ${names[r.id] ?? "?"} (${r.gold})`).join(" · ")}` : "Campeões, medalhas e recordes da Arena.", image: og("t=hall") };
+  }
+  if (kind === "draft") {
+    const id = uuid(raw); if (!id) return null;
+    const [m] = await sb<{ a_id: string | null; b_id: string | null; tournament_id: string }[]>(`matches?id=eq.${id}&select=a_id,b_id,tournament_id`);
+    if (!m?.a_id || !m.b_id) return null;
+    const [ts, [t], [d]] = await Promise.all([sb<Trainer[]>(`trainers?id=in.(${m.a_id},${m.b_id})&select=id,name`), sb<Tournament[]>(`tournaments?id=eq.${m.tournament_id}&select=name`), sb<DraftRow[]>(`drafts?match_id=eq.${id}&select=*`)]);
+    const n = (x: string) => ts.find((y) => y.id === x)?.name ?? "?";
+    const la = d ? draftLineup(d, "a") : [], lb = d ? draftLineup(d, "b") : [];
+    const desc = !d ? `Draft ainda não começou · ${t?.name ?? ""}` : d.status === "done" ? `${n(m.a_id)}: ${la.map(monName).join(", ")} · ${n(m.b_id)}: ${lb.map(monName).join(", ")}` : `🔴 Draft ao vivo · ${t?.name ?? ""}`;
+    return { title: `Draft: ${n(m.a_id)} × ${n(m.b_id)}`, desc, image: og(`t=draft&id=${id}`) };
+  }
+  if (kind === "stats") {
+    const top = await usageTop(5);
+    return { title: "Estatísticas — CobbleDex Arena", desc: top.length ? `Mais usados: ${top.map(([id, c]) => `${monName(id)} (${c})`).join(", ")}` : "Pokémon mais usados, vitórias por tipo e rivalidades.", image: og("t=stats") };
+  }
+  if (kind === "bolao") {
+    const top = (await bolaoLeaders()).slice(0, 3);
+    const names = top.length ? Object.fromEntries((await sb<Trainer[]>(`trainers?id=in.(${top.map((r) => r.id).join(",")})&select=id,name`)).map((x) => [x.id, x.name])) : {};
+    return { title: "Bolão — quem acerta mais?", desc: top.length ? top.map((r, i) => `${["🥇", "🥈", "🥉"][i]} ${names[r.id] ?? "?"} (${r.hits}/${r.total})`).join(" · ") : "Palpite em quem vence cada partida dos torneios.", image: og("t=bolao") };
   }
   return null;
 }

@@ -16,7 +16,8 @@ import {
 } from "./api";
 import { WhoAmI, useMe } from "./me";
 import { Avatar, ElementChips, Modal, TypePicker, ConfirmBtn, TrainerLink, TeamStrip } from "./parts";
-import { ShareModal, championImage, championCaption } from "./share";
+import { ShareModal, ShareBtn, championImage, championCaption, slug } from "./share";
+import { matchImage, matchCaption, bracketImage, tableImage, matchListImage } from "./cards";
 
 const FORMAT: Record<string, [string, string, string]> = {
   elimination: ["Mata-mata", "Single elimination", "bracket"],
@@ -112,6 +113,7 @@ function TournamentForm({ initial, onDone }: { initial?: Tournament; onDone: (t?
   const [draftMode, setDraftMode] = useState<DraftMode | null>(initial?.draft_mode ?? null);
   const [draftBans, setDraftBans] = useState(String(initial?.draft_bans ?? 1));
   const [draftPicks, setDraftPicks] = useState(String(initial?.draft_picks ?? 0));
+  const [draftTimer, setDraftTimer] = useState(String(initial?.draft_timer ?? 0));
   const [prizes, setPrizes] = useState<Prize[]>(initial?.prizes?.length ? initial.prizes : [{ place: 1, prize: "" }]);
   const [points, setPoints] = useState<Points>({ ...DEFAULT_POINTS, ...(initial?.points || {}) });
   const { data: seasons } = useAsync(() => listSeasons());
@@ -129,7 +131,7 @@ function TournamentForm({ initial, onDone }: { initial?: Tournament; onDone: (t?
     try {
       const row = {
         name: name.trim(), description: description.trim() || null, rules: rules.trim() || null, format, best_of: +bestOf, group_count: +groupCount, qualifiers: +qualifiers, ko_draw: koDraw, repechage,
-        starts_at: startsAt || null, season_id: season || null, type_restriction: types, banned_pokemon: banned, ban_legends: banLegends, allowed_gens: gens, self_teams: selfTeams, draft_mode: draftMode, draft_bans: +draftBans, draft_picks: +draftPicks, prizes: prizes.filter((p) => p.prize.trim()).map((p) => ({ place: p.place, prize: p.prize.trim() })), points,
+        starts_at: startsAt || null, season_id: season || null, type_restriction: types, banned_pokemon: banned, ban_legends: banLegends, allowed_gens: gens, self_teams: selfTeams, draft_mode: draftMode, draft_bans: +draftBans, draft_picks: +draftPicks, draft_timer: +draftTimer, prizes: prizes.filter((p) => p.prize.trim()).map((p) => ({ place: p.place, prize: p.prize.trim() })), points,
       };
       const saved = initial
         ? await q<Tournament>(supabase.from("tournaments").update(row).eq("id", initial.id).select().single())
@@ -194,7 +196,7 @@ function TournamentForm({ initial, onDone }: { initial?: Tournament; onDone: (t?
         <BannedPicker value={banned} onChange={setBanned} />
         <Switch label={tr("Cada treinador envia o próprio time com o PIN (até o torneio começar)", "Trainers submit their own team with their PIN (until the tournament starts)")} checked={selfTeams} onChange={setSelfTeams} />
       </div>
-      <DraftConfig mode={draftMode} bans={draftBans} picks={draftPicks} onMode={(m) => { setDraftMode(m); if (m === "open" && draftPicks === "0") setDraftPicks("3"); }} onBans={setDraftBans} onPicks={setDraftPicks} />
+      <DraftConfig mode={draftMode} bans={draftBans} picks={draftPicks} timer={draftTimer} onTimer={setDraftTimer} onMode={(m) => { setDraftMode(m); if (m === "open" && draftPicks === "0") setDraftPicks("3"); }} onBans={setDraftBans} onPicks={setDraftPicks} />
       <div className="tf-block">
         <div className="tf-label"><Ic n="gift" /> {tr("Premiação", "Prizes")}</div>
         {prizes.map((p, i) => (
@@ -343,6 +345,7 @@ export function TournamentPage() {
 
       {t.status === "running" && <UpcomingHere matches={matches} byId={byId} />}
 
+      <TourCtx.Provider value={{ t, dex, byId, matches, teams: matchTeams }}>
       <DraftCtx.Provider value={{ on: !!t.draft_mode && t.status === "running", byMatch: draftOf }}>
       {t.status !== "draft" && (t.format === "elimination"
         ? matches.some((m) => m.stage === "rep")
@@ -354,6 +357,7 @@ export function TournamentPage() {
               onClearKnockout={() => run(() => clearKnockout(t), tr("Mata-mata desfeito.", "Knockout removed."))} />
           : <League t={t} players={players} matches={matches} byId={byId} canEdit={isAdmin} onPick={setMatch} />)}
       </DraftCtx.Provider>
+      </TourCtx.Provider>
 
       {editing && <Modal title={tr("Editar torneio", "Edit tournament")} onClose={() => setEditing(false)} wide><TournamentForm initial={t} onDone={(s) => { setEditing(false); if (s) { reload(); if (s.status !== "draft") refreshPodium(s.id).then(reload); } }} /></Modal>}
       {picking && <Modal title={tr("Participantes", "Participants")} onClose={() => setPicking(false)} wide><ParticipantPicker t={t} trainers={trainers} current={players} onDone={() => { setPicking(false); reload(); }} /></Modal>}
@@ -523,6 +527,31 @@ function BracketEditor({ e, byId, onSave, onCancel }: { e: BracketEdit; byId: Re
 const roundName = (r: number, R: number) => (r === R ? tr("Final", "Final") : r === R - 1 ? tr("Semifinal", "Semifinal") : r === R - 2 ? tr("Quartas de final", "Quarterfinals") : r === R - 3 ? tr("Oitavas de final", "Round of 16") : tr(`Rodada ${r}`, `Round ${r}`));
 
 const DraftCtx = createContext<{ on: boolean; byMatch: Record<string, Draft> }>({ on: false, byMatch: {} });
+/** Dados do torneio para as imagens de compartilhar (partida, chave, tabelas). */
+const TourCtx = createContext<{ t: Tournament; dex: Record<string, Mon>; byId: Record<string, Trainer>; matches: Match[]; teams: (m: Match) => { a: string[]; b: string[] } } | null>(null);
+
+/** Nome da fase de uma partida, para a imagem: "Final", "Grupo B · Rodada 2", "Repescagem"… */
+function matchLabel(m: Match, all: Match[], format: Tournament["format"]) {
+  if (m.stage === "group") return `${tr("Grupo", "Group")} ${groupLetter(m.group_no)} · ${tr("Rodada", "Round")} ${m.round}`;
+  if (m.stage === "rep") return m.group_no === 0 ? tr("1ª rodada", "Round 1") : m.group_no === 1 ? tr("Repescagem", "Repechage") : tr("Desempate da repescagem", "Repechage tiebreak");
+  const same = all.filter((x) => x.stage === m.stage);
+  const R = Math.max(1, ...same.map((x) => x.round));
+  if (m.stage === "main" && format !== "elimination") return `${tr("Rodada", "Round")} ${m.round}`;
+  if (m.round === R && m.slot === 1) return tr("Disputa de 3º lugar", "3rd place match");
+  return roundName(m.round, R);
+}
+
+function MatchShare({ m }: { m: Match }) {
+  const c = useContext(TourCtx);
+  if (!c) return null;
+  const label = matchLabel(m, c.matches, c.t.format);
+  const o = { tName: c.t.name, bestOf: c.t.best_of, m, byId: c.byId, teams: c.teams(m), dex: c.dex, label, formatName: fmtName(c.t.format) };
+  const n = (id: string | null) => (id && c.byId[id]?.name) || "x";
+  return <span className="mb-share-wrap" onClick={(e) => e.stopPropagation()} onKeyDown={(e) => e.stopPropagation()}>
+    <ShareBtn className="mb-share" label="" title={tr("Compartilhar partida", "Share match")} filename={`${slug(n(m.a_id))}-x-${slug(n(m.b_id))}.png`}
+      render={() => matchImage(o)} caption={() => matchCaption(o, c.t.id)} />
+  </span>;
+}
 
 function MatchBox({ m, byId, canEdit, onPick, label }: { m: Match; byId: Record<string, Trainer>; canEdit: boolean; onPick: (m: Match) => void; label?: ReactNode }) {
   const ready = !!(m.a_id && m.b_id) && !m.is_bye;
@@ -545,19 +574,25 @@ function MatchBox({ m, byId, canEdit, onPick, label }: { m: Match; byId: Record<
       {label && <div className="mb-label">{label}</div>}
       {m.scheduled_at && !m.winner_id && <div className="mb-when"><Ic n="calendar" /> {fmtWhen(m.scheduled_at)}</div>}
       {row(m.a_id, m.a_score)}{row(m.b_id, m.b_score)}
+      {(showDraft || (ready && m.winner_id)) && <div className="mb-foot">
       {showDraft && <Link className={`mb-draft${d ? ` ${d.status}` : ""}`} to={`/draft/${m.id}`} onClick={(e) => e.stopPropagation()} title={tr("Draft da partida", "Match draft")}><Ic n="sword" /> {d ? (d.status === "done" ? tr("draft feito", "drafted") : tr("draft ao vivo", "live draft")) : "draft"}</Link>}
+      {ready && m.winner_id && <MatchShare m={m} />}
+      </div>}
       {click && <span className="mb-edit"><Ic n="edit" /></span>}
     </div>
   );
 }
 
-function Bracket({ matches, byId, canEdit, onPick, title }: { matches: Match[]; byId: Record<string, Trainer>; canEdit: boolean; onPick: (m: Match) => void; title?: ReactNode }) {
+function Bracket({ matches, byId, canEdit, onPick, title, shareTitle }: { matches: Match[]; byId: Record<string, Trainer>; canEdit: boolean; onPick: (m: Match) => void; title?: ReactNode; shareTitle?: string }) {
+  const c = useContext(TourCtx);
   const R = Math.max(...matches.map((m) => m.round), 1);
   const rounds = Array.from({ length: R }, (_, i) => matches.filter((m) => m.round === i + 1 && !(m.round === R && m.slot === 1)).sort((a, b) => a.slot - b.slot));
   const third = matches.find((m) => m.round === R && m.slot === 1);
   return (
     <section className="section">
-      <div className="card-title"><Ic n="bracket" /><h2>{title || tr("Chaveamento", "Bracket")}</h2>{canEdit && <><span className="spacer" /><small className="muted">{tr("Clique numa partida para lançar o resultado.", "Click a match to record the result.")}</small></>}</div>
+      <div className="card-title"><Ic n="bracket" /><h2>{title || tr("Chaveamento", "Bracket")}</h2><span className="spacer" />{canEdit && <small className="muted hide-sm">{tr("Clique numa partida para lançar o resultado.", "Click a match to record the result.")}</small>}
+        {c && <ShareBtn className="btn ghost sm" title={tr("Compartilhar chave", "Share bracket")} filename={`chave-${slug(c.t.name)}.png`}
+          render={() => bracketImage({ tName: c.t.name, matches, byId, title: shareTitle || tr("Chaveamento", "Bracket"), roundName, bestOf: c.t.best_of })} caption={`🏆 ${c.t.name}\n${location.origin}/tournament/${c.t.id}`} />}</div>
       <div className="bracket-wrap"><div className="bracket" style={cssVars({ "--rounds": R })}>
         {rounds.map((ms, i) => (
           <div key={i} className="b-round">
@@ -579,7 +614,9 @@ function League({ t, players, matches, byId, canEdit, onPick }: { t: Tournament;
   return (
     <>
       <section className="section">
-        <div className="card-title"><Ic n="list" /><h2>{tr("Classificação", "Standings")}</h2></div>
+        <div className="card-title"><Ic n="list" /><h2>{tr("Classificação", "Standings")}</h2><span className="spacer" />
+          <ShareBtn className="btn ghost sm" title={tr("Compartilhar classificação", "Share standings")} filename={`classificacao-${slug(t.name)}.png`}
+            render={() => tableImage({ kicker: t.name, title: tr("Classificação", "Standings"), groups: [{ rows: table }], byId, showDiff: t.best_of > 1 })} caption={`📊 ${t.name} · ${tr("classificação", "standings")}\n${location.origin}/tournament/${t.id}`} /></div>
         <div className="table-wrap"><table className="rank-table">
           <thead><tr><th className="num">#</th><th>{tr("Treinador", "Trainer")}</th><th className="num">{tr("Pts", "Pts")}</th><th className="num">{tr("J", "P")}</th><th className="num">{tr("V", "W")}</th><th className="num">{tr("D", "L")}</th>{t.best_of > 1 && <th className="num">{tr("Saldo", "Diff")}</th>}</tr></thead>
           <tbody>{table.map((s, i) => (
@@ -592,7 +629,9 @@ function League({ t, players, matches, byId, canEdit, onPick }: { t: Tournament;
         </table></div>
       </section>
       <section className="section">
-        <div className="card-title"><Ic n="sword" /><h2>{tr("Rodadas", "Rounds")}</h2>{canEdit && <><span className="spacer" /><small className="muted">{tr("Clique numa partida para lançar o resultado.", "Click a match to record the result.")}</small></>}</div>
+        <div className="card-title"><Ic n="sword" /><h2>{tr("Rodadas", "Rounds")}</h2><span className="spacer" />{canEdit && <small className="muted hide-sm">{tr("Clique numa partida para lançar o resultado.", "Click a match to record the result.")}</small>}
+          <ShareBtn className="btn ghost sm" title={tr("Compartilhar rodada", "Share round")} filename={`rodada-${round}-${slug(t.name)}.png`}
+            render={() => matchListImage({ kicker: t.name, title: `${tr("Rodada", "Round")} ${round}`, matches: matches.filter((m) => m.round === round), byId, bestOf: t.best_of })} /></div>
         <div className="seg wrap" style={{ marginBottom: 12 }}>{rounds.map((r) => {
           const ms = matches.filter((m) => m.round === r);
           return <button key={r} className={r === round ? "on" : ""} onClick={() => setRound(r)}>{tr("Rodada", "Round")} {r} {ms.every((m) => m.winner_id) && <Ic n="check" />}</button>;
@@ -605,6 +644,7 @@ function League({ t, players, matches, byId, canEdit, onPick }: { t: Tournament;
 
 // ================================================================== mata-mata com repescagem
 function RepechageView({ players, matches, byId, isAdmin, onPick }: { players: string[]; matches: Match[]; byId: Record<string, Trainer>; isAdmin: boolean; onPick: (m: Match) => void }) {
+  const c = useContext(TourCtx);
   const plan = useMemo(() => repechagePlan(players, matches), [players, matches]);
   const opening = matches.filter((m) => m.stage === "rep" && m.group_no === 0).sort((a, b) => a.slot - b.slot);
   const main = matches.filter((m) => m.stage === "main");
@@ -616,14 +656,18 @@ function RepechageView({ players, matches, byId, isAdmin, onPick }: { players: s
     <>
       <section className="section">
         <div className="card-title"><Ic n="sword" /><h2>{tr("1ª rodada", "Round 1")}</h2><span className="spacer" />
-          <small className="muted">{opening.filter((m) => m.winner_id).length}/{opening.length} {tr("partidas", "matches")} · {tr("quem vence vai para a chave, quem perde vai para a repescagem", "winners go to the bracket, losers to the repechage")}</small></div>
+          <small className="muted">{opening.filter((m) => m.winner_id).length}/{opening.length} {tr("partidas", "matches")} · {tr("quem vence vai para a chave, quem perde vai para a repescagem", "winners go to the bracket, losers to the repechage")}</small>
+          {c && <ShareBtn className="btn ghost sm" label="" title={tr("Compartilhar 1ª rodada", "Share round 1")} filename={`1a-rodada-${slug(c.t.name)}.png`}
+            render={() => matchListImage({ kicker: c.t.name, title: tr("1ª rodada", "Round 1"), matches: opening, byId, bestOf: c.t.best_of })} />}</div>
         <div className="league-round">{opening.map((m) => <MatchBox key={m.id} m={m} byId={byId} canEdit={editable(m)} onPick={onPick} />)}</div>
         {plan.leftover && <p className="muted" style={{ fontSize: ".82rem", marginTop: 10 }}><Ic n="info" /> {tr(`Número ímpar: ${name(plan.leftover)} ficou sem adversário e disputa a repescagem.`, `Odd number: ${name(plan.leftover)} had no opponent and plays the repechage.`)}</p>}
       </section>
 
       <section className="section">
         <div className="card-title"><Ic n="rotate" /><h2>{tr("Repescagem", "Repechage")}</h2><span className="spacer" />
-          <small className="muted">{tr(`${plan.spots} vaga(s) na chave · todos contra todos`, `${plan.spots} bracket spot(s) · round robin`)}</small></div>
+          <small className="muted">{tr(`${plan.spots} vaga(s) na chave · todos contra todos`, `${plan.spots} bracket spot(s) · round robin`)}</small>
+          {c && plan.openingDone && plan.levels.length > 0 && <ShareBtn className="btn ghost sm" label="" title={tr("Compartilhar repescagem", "Share repechage")} filename={`repescagem-${slug(c.t.name)}.png`}
+            render={() => tableImage({ kicker: c.t.name, title: tr("Repescagem", "Repechage"), groups: plan.levels.map((lv) => ({ name: lv.g === 1 ? tr("Repescagem", "Repechage") : tr("Desempate", "Tiebreak"), rows: lv.table, q: lv.matches.every((m) => m.winner_id) ? lv.table.filter((s) => plan.qualifiers?.includes(s.id)).length : undefined })), byId, showDiff: c.t.best_of > 1 })} />}</div>
         {!plan.openingDone ? (
           <div className="card ko-wait"><p className="muted" style={{ margin: 0 }}>{tr("Começa quando a 1ª rodada terminar: os perdedores jogam todos contra todos e os melhores completam a chave.", "Starts when round 1 is over: the losers play each other and the best fill the bracket.")}</p></div>
         ) : (
@@ -651,7 +695,7 @@ function RepechageView({ players, matches, byId, isAdmin, onPick }: { players: s
         {lockedSome && <p className="muted" style={{ fontSize: ".82rem", marginTop: 10 }}><Ic n="info" /> {tr("Para mudar um resultado de uma fase anterior, limpe primeiro os resultados da fase seguinte.", "To change a result from an earlier phase, clear the next phase's results first.")}</p>}
       </section>
 
-      {main.length ? <Bracket matches={main} byId={byId} canEdit={isAdmin} onPick={onPick} /> : (
+      {main.length ? <Bracket matches={main} byId={byId} canEdit={isAdmin} onPick={onPick} shareTitle={tr("Chave", "Bracket")} /> : (
         <section className="section"><div className="card ko-wait">
           <div className="card-title"><Ic n="bracket" /><h2>{tr("Chave", "Bracket")}</h2></div>
           <p className="muted" style={{ margin: 0 }}>{tr(`Sai quando a repescagem terminar: ${plan.size - plan.spots} vencedores da 1ª rodada + ${plan.spots} da repescagem, chave de ${plan.size}.`, `Created when the repechage ends: ${plan.size - plan.spots} round-1 winners + ${plan.spots} from the repechage, bracket of ${plan.size}.`)}</p>
@@ -680,7 +724,10 @@ function GroupsView({ t, parts, matches, byId, isAdmin, busy, onPick, onKnockout
     <>
       <section className="section">
         <div className="card-title"><Ic n="grid" /><h2>{tr("Fase de grupos", "Group stage")}</h2><span className="spacer" />
-          <small className="muted">{gm.filter((m) => m.winner_id).length}/{gm.length} {tr("partidas", "matches")} · {tr(`classificam ${t.qualifiers} por grupo`, `top ${t.qualifiers} per group qualify`)}</small></div>
+          <small className="muted">{gm.filter((m) => m.winner_id).length}/{gm.length} {tr("partidas", "matches")} · {tr(`classificam ${t.qualifiers} por grupo`, `top ${t.qualifiers} per group qualify`)}</small>
+          <ShareBtn className="btn ghost sm" label="" title={tr("Compartilhar grupos", "Share groups")} filename={`grupos-${slug(t.name)}.png`}
+            render={() => tableImage({ kicker: t.name, title: tr("Fase de grupos", "Group stage"), groups: tables.map(({ g, table }) => ({ name: `${tr("Grupo", "Group")} ${groupLetter(g)}`, rows: table, q: t.qualifiers })), byId, showDiff: t.best_of > 1 })}
+            caption={`📊 ${t.name} · ${tr("fase de grupos", "group stage")}\n${location.origin}/tournament/${t.id}`} /></div>
         <div className="group-grid">{tables.map(({ g, table }) => {
           const ms = gm.filter((m) => m.group_no === g);
           const done = ms.every((m) => m.winner_id);
@@ -708,7 +755,7 @@ function GroupsView({ t, parts, matches, byId, isAdmin, busy, onPick, onKnockout
       <section className="section">
         {ko.length ? (
           <>
-            <Bracket matches={ko} byId={byId} canEdit={isAdmin} onPick={onPick} title={<>{tr("Mata-mata", "Knockout")} <span className="chip">{tr(KO_DRAW[t.ko_draw][0], KO_DRAW[t.ko_draw][1])}</span></>} />
+            <Bracket matches={ko} byId={byId} canEdit={isAdmin} onPick={onPick} shareTitle={tr("Mata-mata", "Knockout")} title={<>{tr("Mata-mata", "Knockout")} <span className="chip">{tr(KO_DRAW[t.ko_draw][0], KO_DRAW[t.ko_draw][1])}</span></>} />
             {isAdmin && <div className="row" style={{ justifyContent: "flex-end", marginTop: 8 }}>
               <ConfirmBtn msg={koStarted ? tr("Desfazer o mata-mata? Os resultados já lançados nele serão apagados.", "Remove the knockout? Results already recorded in it will be deleted.") : tr("Desfazer o mata-mata para sortear de novo?", "Remove the knockout to draw again?")} onConfirm={onClearKnockout}><Ic n="rotate" /> {tr("Desfazer mata-mata", "Remove knockout")}</ConfirmBtn>
             </div>}
@@ -792,7 +839,7 @@ function ShareButtons({ t, byId, matches }: { t: Tournament; byId: Record<string
 const toLocalInput = (iso: string) => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
 
 /** Configuração do draft no formulário do torneio. */
-function DraftConfig({ mode, bans, picks, onMode, onBans, onPicks }: { mode: DraftMode | null; bans: string; picks: string; onMode: (m: DraftMode | null) => void; onBans: (v: string) => void; onPicks: (v: string) => void }) {
+function DraftConfig({ mode, bans, picks, timer, onMode, onBans, onPicks, onTimer }: { mode: DraftMode | null; bans: string; picks: string; timer: string; onMode: (m: DraftMode | null) => void; onBans: (v: string) => void; onPicks: (v: string) => void; onTimer: (v: string) => void }) {
   const steps = mode ? draftSteps(mode, +bans, +picks) : [];
   const order = steps.map((x) => `${x.s.toUpperCase()} ${x.k === "ban" ? tr("bane", "bans") : tr("escolhe", "picks")}`).join(" → ");
   const MODES: [DraftMode | null, string, string, string][] = [
@@ -810,7 +857,9 @@ function DraftConfig({ mode, bans, picks, onMode, onBans, onPicks }: { mode: Dra
         <label>{tr("Bans por treinador", "Bans per trainer")}<Select value={bans} onChange={onBans} options={[0, 1, 2, 3].map((n) => ({ value: String(n), label: String(n) }))} /></label>
         <label>{mode === "team" ? tr("Quantos leva para a partida", "How many to bring") : tr("Escolhas por treinador", "Picks per trainer")}
           <Select value={picks} onChange={onPicks} options={(mode === "team" ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6]).map((n) => ({ value: String(n), label: n === 0 ? tr("todos os que sobrarem", "all that remain") : String(n) }))} /></label>
+        <label>{tr("Tempo por vez", "Time per turn")}<Select value={timer} onChange={onTimer} options={[0, 30, 45, 60, 90, 120, 180, 300].map((n) => ({ value: String(n), label: n === 0 ? tr("sem cronômetro", "no timer") : n < 60 ? `${n}s` : n % 60 ? `${Math.floor(n / 60)}min ${n % 60}s` : `${n / 60} min` }))} /></label>
       </div>}
+      {mode && +timer > 0 && <small className="muted">{tr("Quando o tempo da vez acaba, o ban é perdido e a escolha sai aleatória entre os permitidos.", "When a turn's time runs out, the ban is lost and the pick is random among the allowed ones.")}</small>}
       {mode && <small className="muted">{steps.length ? <>{tr("Ordem", "Order")} ({tr("A é o primeiro da partida", "A is the match's first player")}): {order}</> : <span className="warn-text">{tr("Escolha pelo menos 1 ban ou 1 escolha.", "Pick at least 1 ban or 1 pick.")}</span>}</small>}
     </div>
   );

@@ -1,6 +1,6 @@
-// Imagem de prévia (1200×630) para links de torneio, treinador, ranking, confronto e time.
+// Imagem de prévia (1200×630) para links de torneio, treinador, ranking, confronto, time, hall, draft, estatísticas e bolão.
 import { ImageResponse } from "@vercel/og";
-import { sb, sortRanking, uuid, monName, TYPE_PT, TYPE_COLOR, FORMAT_PT, STATUS_PT, type Trainer, type Tournament, type RankRow, type Match } from "./_lib.js";
+import { sb, sortRanking, uuid, monName, medalLeaders, bolaoLeaders, usageTop, draftLineup, TYPE_PT, TYPE_COLOR, FORMAT_PT, STATUS_PT, type Trainer, type Tournament, type RankRow, type Match, type DraftRow } from "./_lib.js";
 
 // Runtime Node (o pacote do @vercel/og passa do limite de 1 MB das funções de borda no plano Hobby).
 
@@ -127,6 +127,65 @@ async function teamCard(ids: string[], origin: string) {
   return frame("#ff5a4e", "Montador de time", h("div", { flexDirection: "column", gap: 30 }, h("div", { fontSize: 56, fontWeight: 800 }, "Meu time"), h("div", { gap: 14 }, cards)), "#3fd0b2");
 }
 
+const trainersBy = async (ids: string[]) => ids.length ? Object.fromEntries((await sb<Trainer[]>(`trainers?id=in.(${ids.join(",")})&select=id,name,photo_url,types,favorite_pokemon`)).map((x) => [x.id, x])) as Record<string, Trainer> : {};
+const monIcon = async (id: string, origin: string, size: number) => {
+  const src = await okImage(`${origin}/img/icons/${id}.png`);
+  return h("div", { width: size, height: size, borderRadius: size * 0.22, background: "#151c29", border: "2px solid #273149", alignItems: "center", justifyContent: "center" },
+    src ? img(src, size - 14, size - 14, { objectFit: "contain" }) : h("div", { fontSize: size * 0.3, color: MUTED }, "?"));
+};
+/** Linhas de líderes (ranking de medalhas / bolão). */
+async function leaderRows(rows: { id: string; right: string; sub: string }[], by: Record<string, Trainer>) {
+  return Promise.all(rows.map(async (r, i) => h("div", { alignItems: "center", gap: 20, padding: "8px 18px", borderRadius: 18, background: i === 0 ? "#f7c54818" : "#151c2999", border: `2px solid ${i === 0 ? "#f7c54866" : "#273149"}` },
+    h("div", { width: 56, fontSize: 36, fontWeight: 800, color: i === 0 ? GOLD : MUTED }, `${i + 1}º`),
+    await avatar(by[r.id], 64),
+    h("div", { flex: 1, fontSize: 36, fontWeight: 700 }, by[r.id]?.name ?? "?"),
+    h("div", { fontSize: 24, color: MUTED }, r.sub),
+    h("div", { width: 190, justifyContent: "flex-end", fontSize: 36, fontWeight: 800, color: i === 0 ? GOLD : TEXT }, r.right))));
+}
+
+async function hallCard() {
+  const { finished, rows } = await medalLeaders();
+  const top = rows.slice(0, 4);
+  const by = await trainersBy(top.map((r) => r.id));
+  const lines = await leaderRows(top.map((r) => ({ id: r.id, right: `${r.gold} 🏆`, sub: `🥈 ${r.silver} · 🥉 ${r.bronze}` })), by);
+  return frame(GOLD, "Hall da Fama", h("div", { flexDirection: "column", gap: 10 }, h("div", { fontSize: 44, fontWeight: 800, marginBottom: 6 }, `Hall da Fama · ${finished} torneio(s)`), lines), tc(by[top[0]?.id]?.types[0]));
+}
+
+async function draftCard(id: string, origin: string) {
+  const [m] = await sb<{ a_id: string | null; b_id: string | null; tournament_id: string }[]>(`matches?id=eq.${id}&select=a_id,b_id,tournament_id`);
+  if (!m?.a_id || !m.b_id) return null;
+  const [by, [t], [d]] = await Promise.all([trainersBy([m.a_id, m.b_id]), sb<Tournament[]>(`tournaments?id=eq.${m.tournament_id}&select=name`), sb<DraftRow[]>(`drafts?match_id=eq.${id}&select=*`)]);
+  const A = by[m.a_id], B = by[m.b_id];
+  if (!A || !B) return null;
+  const side = async (tr: Trainer, s: string) => {
+    const line = d ? draftLineup(d, s).slice(0, 6) : [];
+    return h("div", { flexDirection: "column", alignItems: "center", gap: 12, width: 470 },
+      await avatar(tr, 150), h("div", { fontSize: 42, fontWeight: 800 }, tr.name),
+      h("div", { gap: 8, flexWrap: "wrap", justifyContent: "center", width: 470 }, line.length ? await Promise.all(line.map((x) => monIcon(x, origin, 72))) : [h("div", { fontSize: 24, color: MUTED }, "sem escolhas ainda")]));
+  };
+  const status = !d ? "não começou" : d.status === "done" ? "times definidos" : "ao vivo";
+  return frame("#ff5a4e", `Draft · ${t?.name ?? ""}`, h("div", { alignItems: "center", justifyContent: "space-between" },
+    await side(A, "a"),
+    h("div", { flexDirection: "column", alignItems: "center", gap: 8 }, h("div", { fontSize: 80, fontWeight: 800, color: "#ff5a4e" }, "VS"), h("div", { fontSize: 24, color: d?.status === "open" ? "#ff9a90" : MUTED, fontWeight: 700 }, status)),
+    await side(B, "b")), tc(B.types[0]));
+}
+
+async function statsCard(origin: string) {
+  const top = await usageTop(6);
+  const cards = await Promise.all(top.map(async ([id, c]) => h("div", { flexDirection: "column", alignItems: "center", gap: 8, width: 170 },
+    await monIcon(id, origin, 150), h("div", { fontSize: 24, fontWeight: 700 }, monName(id)), h("div", { fontSize: 22, color: "#7fe7cf", fontWeight: 700 }, `× ${c}`))));
+  return frame("#3fd0b2", "Estatísticas", h("div", { flexDirection: "column", gap: 28 }, h("div", { fontSize: 56, fontWeight: 800 }, "Pokémon mais usados"),
+    cards.length ? h("div", { gap: 14 }, cards) : h("div", { fontSize: 30, color: MUTED }, "Os times ainda não foram registrados.")), "#338ced");
+}
+
+async function bolaoCard() {
+  const top = (await bolaoLeaders()).slice(0, 4);
+  const by = await trainersBy(top.map((r) => r.id));
+  const lines = await leaderRows(top.map((r) => ({ id: r.id, right: `${r.hits} ✔`, sub: `${r.total ? Math.round((r.hits / r.total) * 100) : 0}% · ${r.hits}/${r.total}` })), by);
+  return frame("#9b7bff", "Bolão", h("div", { flexDirection: "column", gap: 10 }, h("div", { fontSize: 44, fontWeight: 800, marginBottom: 6 }, "Placar do bolão"),
+    lines.length ? lines : [h("div", { fontSize: 30, color: MUTED }, "Ninguém palpitou ainda.")]), GOLD);
+}
+
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const p = url.searchParams;
@@ -137,6 +196,10 @@ export async function GET(req: Request) {
     else if (kind === "trainer" && uuid(p.get("id"))) el = await trainerCard(p.get("id")!);
     else if (kind === "ranking") el = await rankingCard();
     else if (kind === "versus" && uuid(p.get("a")) && uuid(p.get("b"))) el = await versusCard(p.get("a")!, p.get("b")!);
+    else if (kind === "hall") el = await hallCard();
+    else if (kind === "draft" && uuid(p.get("id"))) el = await draftCard(p.get("id")!, url.origin);
+    else if (kind === "stats") el = await statsCard(url.origin);
+    else if (kind === "bolao") el = await bolaoCard();
     else if (kind === "team") el = await teamCard((p.get("m") || "").split(",").filter((x) => /^[a-z0-9_-]{1,40}$/.test(x)).slice(0, 6), url.origin);
   } catch { el = null; }
   if (!el) el = frame("#ff5a4e", "Guia do COBBLEVERSE", h("div", { flexDirection: "column", gap: 16 }, h("div", { fontSize: 84, fontWeight: 800 }, "CobbleDex"), h("div", { fontSize: 34, color: MUTED }, "Pokédex, spawns, estruturas, torneios e ranking dos treinadores.")), "#3fd0b2");

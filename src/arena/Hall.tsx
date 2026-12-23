@@ -10,6 +10,8 @@ import {
   winStreaks, medalTable, perfectRuns, leaders, predictionTable, type Trainer, type RankRow,
 } from "./api";
 import { Avatar, TrainerLink } from "./parts";
+import { ShareBtn, slug } from "./share";
+import { hallImage, recordImage, recordCaption, type HallRecord } from "./cards";
 
 const fmtDate = (iso: string | null) => (iso ? new Date(iso.length === 10 ? iso + "T12:00" : iso).toLocaleDateString(locale, { day: "2-digit", month: "short", year: "numeric" }) : "");
 
@@ -39,13 +41,15 @@ export default function Hall() {
   const seasonBest = leaders(bySeason.flatMap(({ s, rows }) => rows.map((r) => ({ ...r, season: s.name }))), (r) => r.points);
   const rate = leaders(ranking.filter((r) => played(r) >= 5), (r) => Math.round((r.wins / played(r)) * 100));
   const bolao = leaders(predictionTable(preds, matches), (r) => r.hits);
-  type Rec = { icon: string; title: string; value: ReactNode; ids: string[]; note?: ReactNode };
+  type Rec = HallRecord & { icon: string; noteEl?: ReactNode };
+  const EMOJI: Record<string, string> = { flame: "🔥", trophy: "🏆", sword: "⚔️", medal: "🎖️", users: "👥", star: "⭐", target: "🎯", ticket: "🎟️" };
   const recs: Rec[] = [];
-  const push = <T,>(icon: string, title: string, l: { value: number; rows: T[] } | null, id: (r: T) => string, value: (v: number) => ReactNode, note?: (rows: T[]) => ReactNode) => {
-    if (l) recs.push({ icon, title, value: value(l.value), ids: l.rows.map(id), note: note?.(l.rows) });
+  const push = <T,>(icon: string, title: string, l: { value: number; rows: T[] } | null, id: (r: T) => string, value: (v: number) => string, note?: (rows: T[]) => ReactNode, noteText?: (rows: T[]) => string | undefined) => {
+    if (l) recs.push({ icon, emoji: EMOJI[icon] || "🏅", title, value: value(l.value), ids: l.rows.map(id), noteEl: note?.(l.rows), note: noteText ? noteText(l.rows) : typeof note?.(l.rows) === "string" ? (note(l.rows) as string) : undefined });
   };
   push("flame", tr("Maior sequência de vitórias", "Longest win streak"), leaders(streaks, (s) => s.best), (s) => s.id, (v) => tr(`${v} seguidas`, `${v} in a row`),
-    (rows) => rows.length === 1 && rows[0].from ? <>{fmtDate(rows[0].from)} – {fmtDate(rows[0].to)}{rows[0].current === rows[0].best ? <> · <b>{tr("ainda invicto", "still unbeaten")}</b></> : null}</> : null);
+    (rows) => rows.length === 1 && rows[0].from ? <>{fmtDate(rows[0].from)} – {fmtDate(rows[0].to)}{rows[0].current === rows[0].best ? <> · <b>{tr("ainda invicto", "still unbeaten")}</b></> : null}</> : null,
+    (rows) => rows.length === 1 && rows[0].from ? `${fmtDate(rows[0].from)} – ${fmtDate(rows[0].to)}${rows[0].current === rows[0].best ? ` · ${tr("ainda invicto", "still unbeaten")}` : ""}` : undefined);
   push("trophy", tr("Mais títulos", "Most titles"), leaders(ranking, (r) => r.titles), (r) => r.id, (v) => tr(`${v} título${v > 1 ? "s" : ""}`, `${v} title${v > 1 ? "s" : ""}`));
   push("sword", tr("Mais vitórias", "Most wins"), leaders(ranking, (r) => r.wins), (r) => r.id, (v) => tr(`${v} vitórias`, `${v} wins`));
   push("medal", tr("Melhor aproveitamento", "Best win rate"), rate, (r) => r.id, (v) => `${v}%`, () => tr("mínimo de 5 partidas", "at least 5 matches"));
@@ -57,7 +61,10 @@ export default function Hall() {
   const empty = !finished.length && !champs.length && !recs.length;
   return (
     <>
-      <PageHead title={tr("Hall da Fama", "Hall of Fame")} eyebrow="Arena" lead={tr("Os campeões, as medalhas e os recordes de toda a história da Arena.", "The champions, medals and records of the Arena's whole history.")} />
+      <PageHead title={tr("Hall da Fama", "Hall of Fame")} eyebrow="Arena" lead={tr("Os campeões, as medalhas e os recordes de toda a história da Arena.", "The champions, medals and records of the Arena's whole history.")}
+        right={!empty && <div className="tour-admin"><ShareBtn title={tr("Compartilhar Hall da Fama", "Share Hall of Fame")} filename="hall-da-fama.png"
+          render={() => hallImage({ medals, recs, byId, champions: finished.length })}
+          caption={[tr("🏆 Hall da Fama da Arena", "🏆 Arena Hall of Fame"), ...recs.slice(0, 4).map((r) => `${r.emoji} ${r.title}: ${r.ids.map((id) => byId[id]?.name).filter(Boolean).join(", ")} (${r.value})`), "", `${location.origin}/hall`].join("\n")} /></div>} />
       {empty && <EmptyBox icon="crown">{tr("Ainda não tem história para contar. O primeiro torneio encerrado já entra aqui.", "No history yet. The first finished tournament shows up here.")}</EmptyBox>}
 
       {(champs.length > 0 || (cur && curTop && curTop.points > 0)) && <section className="section">
@@ -107,10 +114,11 @@ export default function Hall() {
         <div className="card-title"><Ic n="flame" /><h2>{tr("Recordes", "Records")}</h2><span className="spacer" /><small className="muted">{tr("W.O. conta como vitória", "Walkovers count as wins")}</small></div>
         <div className="hall-records">{recs.map((r) => (
           <div key={r.title} className="hr-card">
-            <div className="hr-head"><Ic n={r.icon} /><small>{r.title}</small></div>
+            <div className="hr-head"><Ic n={r.icon} /><small>{r.title}</small>
+              <ShareBtn className="hr-share" label="" title={`${tr("Compartilhar recorde", "Share record")}: ${r.title}`} filename={`recorde-${slug(r.title)}.png`} render={() => recordImage(r, byId)} caption={() => recordCaption(r, byId)} /></div>
             <b className="hr-value">{r.value}</b>
             <div className="hr-who">{r.ids.slice(0, 4).map((id) => byId[id] && <TrainerLink key={id} t={byId[id]} size={26} />)}{r.ids.length > 4 && <small className="muted">+{r.ids.length - 4}</small>}</div>
-            {r.note && <small className="muted hr-note">{r.note}</small>}
+            {r.noteEl && <small className="muted hr-note">{r.noteEl}</small>}
           </div>
         ))}</div>
       </section>}

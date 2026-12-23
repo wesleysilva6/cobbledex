@@ -8,6 +8,8 @@ import { useAsync } from "../lib/data";
 import { useLive, bolaoMatches, listPredictions, listTrainers, predict, predictionTable, fmtWhen, type Match, type Prediction, type Trainer } from "./api";
 import { Avatar, TrainerLink } from "./parts";
 import { WhoAmI, useMe } from "./me";
+import { ShareBtn } from "./share";
+import { bolaoImage } from "./cards";
 
 const isOpen = (m: Match) => !m.winner_id && (!m.scheduled_at || new Date(m.scheduled_at) > new Date());
 
@@ -49,7 +51,9 @@ export default function Bolao() {
 
       <div className="grid cols-2 section">
         <section className="card">
-          <div className="card-title"><Ic n="medal" /><h2>{tr("Placar do bolão", "Leaderboard")}</h2></div>
+          <div className="card-title"><Ic n="medal" /><h2>{tr("Placar do bolão", "Leaderboard")}</h2><span className="spacer" />
+            {table.length > 0 && <ShareBtn className="btn ghost sm" label="" title={tr("Compartilhar placar do bolão", "Share prediction leaderboard")} filename="placar-do-bolao.png" render={() => bolaoImage(table, byId)}
+              caption={() => [tr("🎟️ Placar do bolão da Arena", "🎟️ Arena prediction leaderboard"), ...table.slice(0, 5).map((r, i) => `${["🥇", "🥈", "🥉"][i] || `${i + 1}.`} ${byId[r.id]?.name || "?"}: ${r.hits}/${r.total}`), "", `${location.origin}/bolao`].join("\n")} />}</div>
           {table.length ? <div className="table-wrap"><table className="rank-table">
             <thead><tr><th className="num">#</th><th>{tr("Treinador", "Trainer")}</th><th className="num">{tr("Acertos", "Hits")}</th><th className="num">{tr("Palpites", "Picks")}</th><th className="num">%</th></tr></thead>
             <tbody>{table.map((r, i) => (

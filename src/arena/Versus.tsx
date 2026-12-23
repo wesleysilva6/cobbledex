@@ -7,6 +7,8 @@ import { useAsync, getMisc, dexById } from "../lib/data";
 import { effectiveness, multLabel, multClass } from "../lib/format";
 import { listTrainers, listTournaments, allParticipations, allMatches, type Trainer, type Match } from "./api";
 import { Avatar, ElementChips, TeamStrip } from "./parts";
+import { ShareBtn, slug } from "./share";
+import { versusImage } from "./cards";
 
 const STAGE: Record<string, [string, string]> = { group: ["Grupos", "Groups"], ko: ["Mata-mata", "Knockout"], rep: ["Repescagem", "Repechage"], main: ["", ""] };
 
@@ -60,7 +62,10 @@ export default function Versus() {
 
   return (
     <>
-      <PageHead title={tr("Confronto direto", "Head to head")} eyebrow="Arena" />
+      <PageHead title={tr("Confronto direto", "Head to head")} eyebrow="Arena"
+        right={<div className="tour-admin"><ShareBtn title={tr("Compartilhar confronto", "Share head to head")} filename={`${slug(A.name)}-x-${slug(B.name)}.png`}
+          render={() => versusImage({ A, B, wa: winsA, wb: winsB, recent: [...h2h].sort((x, y) => (y.played_at || "").localeCompare(x.played_at || "")), tourName: (id) => tourById[id]?.name || "" })}
+          caption={() => [`⚔️ ${A.name} ${winsA} × ${winsB} ${B.name}`, h2h.length ? (lead ? tr(`${lead.name} está na frente no confronto direto!`, `${lead.name} leads the head to head!`) : tr("Tudo empatado!", "All square!")) : tr("Ainda não se enfrentaram.", "They haven't met yet."), "", `${location.origin}/versus?a=${A.id}&b=${B.id}`].join("\n")} /></div>} />
       {picker}
       <section className="vs-hero" style={cssVars({ "--ca": `var(--t-${A.types[0] || "normal"})`, "--cb": `var(--t-${B.types[0] || "normal"})` })}>
         <Link to={`/trainer/${A.id}`} className="vs-side"><Avatar t={A} size={112} /><b>{A.name}</b><span className="row" style={{ justifyContent: "center" }}><ElementChips types={A.types} /></span></Link>
