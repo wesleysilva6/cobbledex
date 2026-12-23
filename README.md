@@ -38,6 +38,18 @@ npm run build                # gera dist/
 - Qualquer pessoa pode ver tudo; só quem está na tabela `admins` grava (RLS).
 - **Não há cadastro aberto**: um gatilho no banco recusa contas criadas pelo Auth. Para criar outra conta de admin, insira o usuário pelo SQL Editor do Supabase e adicione o id em `public.admins`.
 - Pontos do ranking (padrão, ajustável por torneio): campeão +10, vice +6, 3º +3, +1 por partida vencida.
+- **Temporadas** (`seasons`): o ranking é por temporada (função `ranking_for(season)`; `null` = geral). Ao abrir uma nova (menu Admin → Nova temporada), a atual fecha, o 1º vira campeão no Hall dos Mestres e os torneios ainda em inscrições passam para a nova.
+- **Times**: `tournament_participants.team` guarda até 6 Pokémon por treinador em cada torneio. O Montador de time (`/team?t=a,b,c`) gera um link que o admin cola na tela do time.
+- **Ao vivo**: `matches`, `tournaments`, `tournament_participants` e `seasons` estão na publicação `supabase_realtime`; as páginas se atualizam sozinhas.
+- **Avisos no Discord**: gatilhos no banco (`pg_net`) mandam resultado, início e campeão para o webhook configurado em Admin → Avisos no Discord (guardado em `private.settings`, só o admin lê).
+- **Backup**: Admin → Baixar backup exporta todas as tabelas da Arena em JSON.
+- Conquistas e confronto direto (`/versus?a=&b=`) são calculados no navegador a partir das partidas.
+
+## Prévias de link e app
+
+- `middleware.ts` (Routing Middleware da Vercel) responde aos robôs de prévia (WhatsApp, Discord…) com título, descrição e imagem de torneios, treinadores, ranking, confrontos e times. Gente de verdade recebe o site normal.
+- `api/og.ts` desenha a imagem 1200×630 com `@vercel/og`.
+- `public/manifest.webmanifest` + `public/sw.js`: o site pode ser instalado como app e abre o guia offline. O Supabase não passa pelo cache.
 
 ## Publicar na Vercel
 
@@ -95,7 +107,8 @@ Com `PUBLIC_ASSETS=1` ficam de fora (o site mostra o sprite do [PokeAPI/sprites]
 
 Os dados de jogo (spawns, golpes, itens, receitas) entram normalmente; o filtro vale só para arte. Se você conseguir autorização de algum autor, inclua a camada com `PUBLIC_ASSETS=1 ASSET_EXTRA_LAYERS="ATMxMSD|LumyMon"` (regex no nome da camada).
 
-Por causa da licença do Mega Showdown (NonCommercial), não coloque anúncios nem monetize o site.## Aviso e licenças
+Por causa da licença do Mega Showdown (NonCommercial), não coloque anúncios nem monetize o site.
+## Aviso e licenças
 
 Site de fã, sem vínculo com o Cobblemon, a Nintendo, a Game Freak ou a The Pokémon Company.
 

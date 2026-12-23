@@ -1,12 +1,13 @@
 // Peças da Arena: avatar do treinador, seletor de elementos, modal, formulário de treinador.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useMemo, useState, type ReactNode } from "react";
 import { Link } from "react-router-dom";
 import { tr } from "../lib/i18n";
 import { Ic } from "../lib/icons";
 import { TYPES, typeName, TypeIcon, TypeBadge, tcVar, cssVars, Select, MonImg, toast } from "../lib/ui";
 import { getDex, useAsync } from "../lib/data";
 import { supabase, q, uploadPhoto, type Trainer } from "./api";
+import type { Mon } from "../lib/data";
+export { Modal } from "../components/Modal";
 
 export const initials = (name: string) => name.replace(/[^\p{L}\p{N}\s]/gu, "").split(/\s+/).filter(Boolean).slice(0, 2).map((w) => w[0]).join("").toUpperCase();
 
@@ -43,25 +44,6 @@ export function TypePicker({ value, onChange, max = 2 }: { value: string[]; onCh
         );
       })}
     </div>
-  );
-}
-
-export function Modal({ title, onClose, children, wide }: { title: ReactNode; onClose: () => void; children: ReactNode; wide?: boolean }) {
-  useEffect(() => {
-    const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose(); };
-    document.addEventListener("keydown", k);
-    document.documentElement.classList.add("modal-open");
-    return () => { document.removeEventListener("keydown", k); document.documentElement.classList.remove("modal-open"); };
-  }, [onClose]);
-  // portal no <body>: a topbar tem backdrop-filter, que prenderia o fundo fixo dentro dela
-  return createPortal(
-    <div className="modal-back" onMouseDown={(e) => { if (e.target === e.currentTarget) onClose(); }}>
-      <div className={`modal${wide ? " wide" : ""}`} role="dialog" aria-modal="true">
-        <div className="modal-head"><h2>{title}</h2><button className="icon-btn" onClick={onClose} aria-label={tr("Fechar", "Close")}><Ic n="x" /></button></div>
-        <div className="modal-body">{children}</div>
-      </div>
-    </div>,
-    document.body,
   );
 }
 
@@ -139,7 +121,14 @@ export function TrainerForm({ initial, onDone }: { initial?: Trainer | null; onD
   );
 }
 
-/** Aviso para quem não é admin. */
-export const AdminOnly = () => (
-  <div className="notice"><Ic n="lock" /><div>{tr("Só o admin pode alterar isto.", "Only the admin can change this.")} <Link to="/admin"><b>{tr("Entrar como admin", "Log in as admin")}</b></Link></div></div>
-);
+/** Sprites do time (até 6). */
+export function TeamStrip({ team, dex, size = 34, empty, link = true }: { team: string[]; dex: Record<string, Mon>; size?: number; empty?: ReactNode; link?: boolean }) {
+  if (!team.length) return <>{empty ?? null}</>;
+  return (
+    <span className="team-strip" style={cssVars({ "--ts": `${size}px` })}>
+      {team.map((id, i) => { const p = dex[id]; if (!p) return <span key={i} className="ts-unknown">?</span>;
+        // dentro de outro link/botão não pode haver <a>: vira só a imagem
+        return link ? <Link key={i} to={`/pokemon/${id}`} title={p.name} onClick={(e) => e.stopPropagation()}><MonImg p={p} alt={p.name} /></Link> : <span key={i} className="ts-mon" title={p.name}><MonImg p={p} alt={p.name} /></span>; })}
+    </span>
+  );
+}

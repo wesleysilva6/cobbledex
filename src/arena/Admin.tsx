@@ -1,6 +1,6 @@
 // Rota /admin: só um login centralizado. Logado, volta para o início (o resto fica no menu da topbar).
 import { Navigate, useNavigate } from "react-router-dom";
-import { useAuth } from "./api";
+import { useAuth } from "./auth";
 import { LoginForm } from "../components/AdminMenu";
 
 export default function Admin() {

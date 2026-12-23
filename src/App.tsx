@@ -8,7 +8,7 @@ import { getMeta, useAsync } from "./lib/data";
 import { SearchBox } from "./components/SearchBox";
 import { Sidebar } from "./components/Sidebar";
 import { AdminMenu } from "./components/AdminMenu";
-import { AuthCtx, useAuthState } from "./arena/api";
+import { AuthCtx, useAuthState } from "./arena/auth";
 
 // carregamento sob demanda: cada página vira um pedaço separado do bundle
 const pick = <M extends Record<string, unknown>>(f: () => Promise<M>, k: keyof M) => lazy(() => f().then((m) => ({ default: m[k] as ComponentType })));
@@ -35,6 +35,8 @@ const TournamentPage = pick(() => import("./arena/Tournaments"), "TournamentPage
 const Trainers = lazy(() => import("./arena/Trainers"));
 const TrainerPage = pick(() => import("./arena/Trainers"), "TrainerPage");
 const Ranking = lazy(() => import("./arena/Ranking"));
+const Versus = lazy(() => import("./arena/Versus"));
+const Team = lazy(() => import("./pages/Team"));
 const Admin = lazy(() => import("./arena/Admin"));
 
 const mobile = () => matchMedia("(max-width: 980px)").matches;
@@ -139,12 +141,14 @@ export default function App() {
           <Route path="/fossils" element={<Fossils />} />
           <Route path="/natures" element={<Natures />} />
           <Route path="/compare" element={<Compare />} />
+          <Route path="/team" element={<Team />} />
           <Route path="/faq" element={<Faq />} />
           <Route path="/tournaments" element={<Tournaments />} />
           <Route path="/tournament/:id" element={<TournamentPage />} />
           <Route path="/trainers" element={<Trainers />} />
           <Route path="/trainer/:id" element={<TrainerPage />} />
           <Route path="/ranking" element={<Ranking />} />
+          <Route path="/versus" element={<Versus />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

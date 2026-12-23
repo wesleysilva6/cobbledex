@@ -6,8 +6,8 @@ import { Ic } from "../lib/icons";
 type NavItem = [to: string, icon: string, label: string, count?: string];
 const NAV: [string, NavItem[]][] = [
   ["g_explore", [["/", "home", "n_home"], ["/pokedex", "dex", "n_dex", "dex"], ["/spawns", "map", "n_spawns"], ["/structures", "castle", "n_structures", "st"]]],
-  ["g_battle", [["/moves", "sword", "n_moves", "mv"], ["/abilities", "spark", "n_abilities"], ["/types", "flame", "n_types"], ["/natures", "leaf", "n_natures"], ["/compare", "scale", "n_compare"]]],
-  ["g_arena", [["/tournaments", "trophy", "n_tournaments"], ["/ranking", "medal", "n_ranking"], ["/trainers", "users", "n_trainers"]]],
+  ["g_battle", [["/moves", "sword", "n_moves", "mv"], ["/abilities", "spark", "n_abilities"], ["/types", "flame", "n_types"], ["/natures", "leaf", "n_natures"], ["/compare", "scale", "n_compare"], ["/team", "ball", "n_team"]]],
+  ["g_arena", [["/tournaments", "trophy", "n_tournaments"], ["/ranking", "medal", "n_ranking"], ["/trainers", "users", "n_trainers"], ["/versus", "versus", "n_versus"]]],
   ["g_world", [["/items", "bag", "n_items"], ["/berries", "berry", "n_berries"], ["/fossils", "bone", "n_fossils"]]],
   ["g_help", [["/faq", "help", "n_faq"]]],
 ];

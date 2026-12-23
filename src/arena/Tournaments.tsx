@@ -3,16 +3,17 @@ import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { tr, locale } from "../lib/i18n";
 import { Ic } from "../lib/icons";
-import { PageHead, EmptyBox, PageLoading, ErrorBox, Select, toast, cssVars, Switch } from "../lib/ui";
-import { useAsync } from "../lib/data";
+import { PageHead, EmptyBox, PageLoading, ErrorBox, Select, toast, cssVars, Switch, copyText } from "../lib/ui";
+import { useAsync, dexById, getDex, type Mon } from "../lib/data";
+import { TeamPicker, parseTeam } from "../components/TeamPicker";
 import {
   supabase, q, useAuth, listTournaments, getTournament, listParticipants, listMatches, listTrainers, allParticipations,
   startTournament, resetTournament, setResult, standings, refreshPodium, DEFAULT_POINTS,
-  groupTables, groupLetter, knockoutSlots, generateKnockout, clearKnockout,
+  groupTables, groupLetter, knockoutSlots, generateKnockout, clearKnockout, listSeasons, currentSeason, saveTeam, useLive,
   usesRepechage, repechageCounts, repechagePlan, phaseLocked, bracketEdit, bracketEditError, saveBracket,
   type BracketEdit, type Tournament, type Trainer, type Match, type Prize, type Points, type Participant,
 } from "./api";
-import { Avatar, ElementChips, Modal, TypePicker, ConfirmBtn, TrainerLink } from "./parts";
+import { Avatar, ElementChips, Modal, TypePicker, ConfirmBtn, TrainerLink, TeamStrip } from "./parts";
 import { ShareModal, championImage, championCaption } from "./share";
 
 const FORMAT: Record<string, [string, string, string]> = {
@@ -43,10 +44,13 @@ export default function Tournaments() {
   const nav = useNavigate();
   const [creating, setCreating] = useState(sp.get("new") === "1");
   useEffect(() => { if (sp.get("new") === "1") setCreating(true); }, [sp]);
-  const { data, error } = useAsync(() => Promise.all([listTournaments(), listTrainers(), allParticipations()]));
+  const [rev, setRev] = useState(0);
+  const { data, error } = useAsync(() => Promise.all([listTournaments(), listTrainers(), allParticipations(), listSeasons()]), [rev]);
+  useLive("tournaments", [{ table: "tournaments" }], () => setRev((x) => x + 1));
   if (error) return <ErrorBox error={error} />;
   if (!data) return <PageLoading />;
-  const [tours, trainers, parts] = data;
+  const [tours, trainers, parts, seasons] = data;
+  const seasonName = Object.fromEntries(seasons.map((x) => [x.id, x.name]));
   const byId = Object.fromEntries(trainers.map((t) => [t.id, t]));
   const count = (tid: string) => parts.filter((p) => p.tournament_id === tid).length;
   const groups: [string, Tournament[]][] = [["running", tours.filter((t) => t.status === "running")], ["draft", tours.filter((t) => t.status === "draft")], ["finished", tours.filter((t) => t.status === "finished")]];
@@ -65,7 +69,7 @@ export default function Tournaments() {
             <Link key={t.id} to={`/tournament/${t.id}`} className={`tour-card s-${t.status}`}>
               <div className="tour-top"><Ic n={FORMAT[t.format][2]} className="tour-ico" /><StatusChip s={t.status} /><span className="spacer" />{t.starts_at && <small className="muted">{new Date(t.starts_at + "T12:00").toLocaleDateString(locale)}</small>}</div>
               <h3>{t.name}</h3>
-              <div className="row" style={{ gap: 6 }}><span className="chip">{fmtName(t.format)}</span><span className="chip">MD{t.best_of}</span><span className="chip"><Ic n="users" /> {count(t.id)}</span>{t.type_restriction.length > 0 && <ElementChips types={t.type_restriction.slice(0, 3)} />}</div>
+              <div className="row" style={{ gap: 6 }}><span className="chip">{fmtName(t.format)}</span><span className="chip">MD{t.best_of}</span><span className="chip"><Ic n="users" /> {count(t.id)}</span>{t.season_id && seasonName[t.season_id] && <span className="chip violet">{seasonName[t.season_id]}</span>}{t.type_restriction.length > 0 && <ElementChips types={t.type_restriction.slice(0, 3)} />}</div>
               {t.prizes.length > 0 && <div className="tour-prize"><Ic n="gift" /> <span>{t.prizes[0].prize}</span></div>}
               {t.winner_id && byId[t.winner_id] && <div className="tour-champ"><Avatar t={byId[t.winner_id]} size={30} /><span><small>{tr("Campeão", "Champion")}</small><b>{byId[t.winner_id].name}</b></span><Ic n="crown" /></div>}
             </Link>
@@ -92,6 +96,9 @@ function TournamentForm({ initial, onDone }: { initial?: Tournament; onDone: (t?
   const [types, setTypes] = useState<string[]>(initial?.type_restriction || []);
   const [prizes, setPrizes] = useState<Prize[]>(initial?.prizes?.length ? initial.prizes : [{ place: 1, prize: "" }]);
   const [points, setPoints] = useState<Points>({ ...DEFAULT_POINTS, ...(initial?.points || {}) });
+  const { data: seasons } = useAsync(() => listSeasons());
+  const [season, setSeason] = useState<string | null>(initial ? initial.season_id : null);
+  useEffect(() => { if (!initial && seasons && season === null) setSeason(currentSeason(seasons)?.id ?? ""); }, [seasons]); // eslint-disable-line react-hooks/exhaustive-deps
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const locked = initial && initial.status !== "draft";
@@ -103,7 +110,7 @@ function TournamentForm({ initial, onDone }: { initial?: Tournament; onDone: (t?
     try {
       const row = {
         name: name.trim(), description: description.trim() || null, rules: rules.trim() || null, format, best_of: +bestOf, group_count: +groupCount, qualifiers: +qualifiers, ko_draw: koDraw, repechage,
-        starts_at: startsAt || null, type_restriction: types, prizes: prizes.filter((p) => p.prize.trim()).map((p) => ({ place: p.place, prize: p.prize.trim() })), points,
+        starts_at: startsAt || null, season_id: season || null, type_restriction: types, prizes: prizes.filter((p) => p.prize.trim()).map((p) => ({ place: p.place, prize: p.prize.trim() })), points,
       };
       const saved = initial
         ? await q<Tournament>(supabase.from("tournaments").update(row).eq("id", initial.id).select().single())
@@ -128,6 +135,7 @@ function TournamentForm({ initial, onDone }: { initial?: Tournament; onDone: (t?
         <div className="tf-col">
           <label>{tr("Partidas: melhor de", "Matches: best of")}<Select value={bestOf} onChange={setBestOf} options={["1", "3", "5", "7"].map((v) => ({ value: v, label: v === "1" ? tr("1 batalha", "1 battle") : tr(`melhor de ${v}`, `best of ${v}`) }))} /></label>
           <label>{tr("Data", "Date")}<input className="input" type="date" value={startsAt} onChange={(e) => setStarts(e.target.value)} /></label>
+          <label>{tr("Temporada", "Season")}<Select value={season || ""} onChange={setSeason} options={[...(seasons || []).map((x) => ({ value: x.id, label: x.name + (x.ends_on ? tr(" (encerrada)", " (ended)") : "") })), { value: "", label: tr("— sem temporada (só no Geral) —", "— no season (All-time only) —") }]} /></label>
         </div>
       </div>
       {format === "elimination" && (
@@ -193,8 +201,10 @@ export function TournamentPage() {
   const nav = useNavigate();
   const [rev, setRev] = useState(0);
   const reload = () => setRev((x) => x + 1);
-  const { data, error } = useAsync(() => Promise.all([getTournament(id), listParticipants(id), listMatches(id), listTrainers()]), [id, rev]);
+  const { data, error } = useAsync(() => Promise.all([getTournament(id), listParticipants(id), listMatches(id), listTrainers(), dexById(), listSeasons()]), [id, rev]);
+  useLive(`t:${id}`, [{ table: "matches", filter: `tournament_id=eq.${id}` }, { table: "tournaments", filter: `id=eq.${id}` }, { table: "tournament_participants", filter: `tournament_id=eq.${id}` }], reload);
   const [editing, setEditing] = useState(false);
+  const [teamOf, setTeamOf] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
   const [match, setMatch] = useState<Match | null>(null);
   const [busy, setBusy] = useState(false);
@@ -202,7 +212,9 @@ export function TournamentPage() {
   const [editingBracket, setEditingBracket] = useState(false);
   if (error) return <ErrorBox error={error} />;
   if (!data) return <PageLoading />;
-  const [t, parts, matches, trainers] = data;
+  const [t, parts, matches, trainers, dex, seasons] = data;
+  const season = seasons.find((x) => x.id === t.season_id);
+  const team = (pid: string) => parts.find((p) => p.trainer_id === pid)?.team || [];
   const byId: Record<string, Trainer> = Object.fromEntries(trainers.map((x) => [x.id, x]));
   const players = parts.map((p) => p.trainer_id).filter((x) => byId[x]);
   const run = async (fn: () => Promise<unknown>, ok?: string) => {
@@ -225,17 +237,22 @@ export function TournamentPage() {
           <span className="chip"><Ic n="users" /> {players.length} {tr("treinadores", "trainers")}</span>
           {t.starts_at && <span className="chip"><Ic n="clock" /> {new Date(t.starts_at + "T12:00").toLocaleDateString(locale, { day: "2-digit", month: "long", year: "numeric" })}</span>}
           {t.status !== "draft" && totalM > 0 && <span className="chip">{decided}/{totalM} {tr("partidas", "matches")}</span>}
+          {season && <Link className="chip violet" to={`/ranking?s=${season.id}`}>{season.name}</Link>}
+          {t.status === "running" && <span className="chip live" title={tr("A página atualiza sozinha quando sai um resultado.", "This page updates on its own when a result comes in.")}><Ic n="live" /> {tr("ao vivo", "live")}</span>}
           {t.type_restriction.length > 0 && <><span className="muted" style={{ fontSize: ".82rem" }}>{tr("Só tipos:", "Types only:")}</span><ElementChips types={t.type_restriction} /></>}
         </div>
         {t.description && <p className="lead" style={{ marginTop: 12 }}>{t.description}</p>}
       </div>
-      {isAdmin && <div className="tour-admin">
+      <div className="tour-admin">
+        <ShareButtons t={t} byId={byId} matches={matches} />
+      {isAdmin && <>
         <button className="btn sm" onClick={() => setEditing(true)}><Ic n="edit" /> {tr("Editar", "Edit")}</button>
         {bEdit && <button className="btn sm" disabled={bEdit.locked} onClick={() => setEditingBracket(true)}
           title={bEdit.locked ? tr("Essa fase já tem resultado. Limpe os resultados dela para editar os confrontos.", "This phase already has results. Clear them to edit the matchups.") : undefined}><Ic n="bracket" /> {tr("Editar chaveamento", "Edit bracket")}</button>}
         {t.status !== "draft" && <ConfirmBtn msg={tr("Voltar para inscrições? TODAS as partidas e resultados deste torneio serão apagados.", "Back to sign-ups? ALL matches and results of this tournament will be deleted.")} onConfirm={() => run(() => resetTournament(t))}><Ic n="rotate" /> {tr("Reabrir inscrições", "Reopen sign-ups")}</ConfirmBtn>}
         <ConfirmBtn msg={tr(`Apagar o torneio "${t.name}"?`, `Delete tournament "${t.name}"?`)} onConfirm={async () => { await q(supabase.from("tournaments").delete().eq("id", t.id).select()); nav("/tournaments"); }}><Ic n="trash" /> {tr("Apagar", "Delete")}</ConfirmBtn>
-      </div>}
+      </>}
+      </div>
       </header>
 
       {t.status === "finished" && t.winner_id && (
@@ -269,7 +286,13 @@ export function TournamentPage() {
         <div className="card-title"><Ic n="users" /><h2>{tr("Participantes", "Participants")}</h2><span className="spacer" />
           {isAdmin && t.status === "draft" && <button className="btn sm" onClick={() => setPicking(true)}><Ic n="plus" /> {tr("Escolher participantes", "Pick participants")}</button>}
         </div>
-        {players.length ? <div className="part-list">{players.map((pid) => <TrainerLink key={pid} t={byId[pid]} size={34} />)}</div> : <p className="muted">{tr("Ninguém inscrito ainda.", "Nobody signed up yet.")}</p>}
+        {players.length ? <div className="part-teams">{players.map((pid) => (
+          <div key={pid} className="pt-row">
+            <TrainerLink t={byId[pid]} size={34} />
+            <TeamStrip team={team(pid)} dex={dex} size={34} empty={<small className="muted">{tr("time não informado", "team not set")}</small>} />
+            {isAdmin && <button className="btn ghost sm" onClick={() => setTeamOf(pid)}><Ic n="ball" /> {team(pid).length ? tr("Editar time", "Edit team") : tr("Time", "Team")}</button>}
+          </div>
+        ))}</div> : <p className="muted">{tr("Ninguém inscrito ainda.", "Nobody signed up yet.")}</p>}
         {isAdmin && t.status === "draft" && <StartBar t={t} players={players} busy={busy} onStart={(shuffle) => run(() => startTournament(t, players, shuffle), tr("Torneio iniciado!", "Tournament started!"))} />}
       </section>
 
@@ -291,7 +314,8 @@ export function TournamentPage() {
       </Modal>}
       {sharing && <ShareModal title={tr("Compartilhar campeão", "Share champion")} filename={`campeao-${t.name.normalize("NFD").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "torneio"}.png`}
         render={() => championImage(t, byId, fmtName(t.format))} caption={championCaption(t, byId)} onClose={() => setSharing(false)} />}
-      {match && <Modal title={tr("Resultado da partida", "Match result")} onClose={() => setMatch(null)}><ResultForm t={t} m={match} byId={byId} onDone={async (a, b, w) => { setMatch(null); await run(() => setResult(t, matches, match, a, b, w), tr("Resultado salvo!", "Result saved!")); }} /></Modal>}
+      {teamOf && byId[teamOf] && <Modal title={<>{tr("Time de", "Team of")} {byId[teamOf].name}</>} onClose={() => setTeamOf(null)} wide><TeamEditor t={t} trainer={byId[teamOf]} initial={team(teamOf)} onDone={(saved) => { setTeamOf(null); if (saved) reload(); }} /></Modal>}
+      {match && <Modal title={tr("Resultado da partida", "Match result")} onClose={() => setMatch(null)}><ResultForm t={t} m={match} byId={byId} teams={{ a: match.a_id ? team(match.a_id) : [], b: match.b_id ? team(match.b_id) : [] }} dex={dex} onDone={async (a, b, w) => { setMatch(null); await run(() => setResult(t, matches, match, a, b, w), tr("Resultado salvo!", "Result saved!")); }} /></Modal>}
     </>
   );
 }
@@ -350,7 +374,7 @@ function ParticipantPicker({ t, trainers, current, onDone }: { t: Tournament; tr
   );
 }
 
-function ResultForm({ t, m, byId, onDone }: { t: Tournament; m: Match; byId: Record<string, Trainer>; onDone: (a: number, b: number, w: string | null) => void }) {
+function ResultForm({ t, m, byId, teams, dex, onDone }: { t: Tournament; m: Match; byId: Record<string, Trainer>; teams: { a: string[]; b: string[] }; dex: Record<string, Mon>; onDone: (a: number, b: number, w: string | null) => void }) {
   const need = Math.ceil(t.best_of / 2);
   const [a, setA] = useState(m.a_score);
   const [b, setB] = useState(m.b_score);
@@ -368,6 +392,7 @@ function ResultForm({ t, m, byId, onDone }: { t: Tournament; m: Match; byId: Rec
       {t.best_of > 1 && <span className="rf-score" onClick={(e) => e.stopPropagation()}>
         {Array.from({ length: need + 1 }, (_, i) => <i key={i} className={i === score ? "on" : ""} onClick={() => setScore(side, i)}>{i}</i>)}
       </span>}
+      <TeamStrip team={teams[side]} dex={dex} size={26} link={false} />
       {w && w === id && <span className="rf-win"><Ic n="crown" /> {tr("Vencedor", "Winner")}</span>}
     </button>
   );
@@ -633,4 +658,52 @@ function GroupsView({ t, parts, matches, byId, isAdmin, busy, onPick, onKnockout
       </section>
     </>
   );
+}
+
+// ================================================================== time do treinador no torneio
+function TeamEditor({ t, trainer, initial, onDone }: { t: Tournament; trainer: Trainer; initial: string[]; onDone: (saved?: boolean) => void }) {
+  const { data: dex } = useAsync(() => getDex());
+  const [team, setTeam] = useState<string[]>(initial);
+  const [paste, setPaste] = useState("");
+  const [busy, setBusy] = useState(false);
+  if (!dex) return <p className="muted">{tr("Carregando Pokédex…", "Loading Pokédex…")}</p>;
+  const importText = () => { const ids = parseTeam(paste, dex); if (!ids.length) { toast(tr("Não reconheci nenhum Pokémon.", "No Pokémon recognised.")); return; } setTeam(ids); setPaste(""); };
+  const save = async () => { setBusy(true); try { await saveTeam(t.id, trainer.id, team); toast(tr("Time salvo!", "Team saved!")); onDone(true); } catch (x) { alert((x as Error).message); } finally { setBusy(false); } };
+  return (
+    <div className="arena-form">
+      <TeamPicker value={team} onChange={setTeam} dex={dex} allowed={t.type_restriction} />
+      <div className="tp-import">
+        <input className="input" value={paste} onChange={(e) => setPaste(e.target.value)} placeholder={tr("Ou cole o link do Montador de time (ou nomes separados por vírgula)", "Or paste a Team builder link (or names separated by commas)")} onKeyDown={(e) => { if (e.key === "Enter") { e.preventDefault(); importText(); } }} />
+        <button type="button" className="btn ghost" disabled={!paste.trim()} onClick={importText}><Ic n="download" /> {tr("Importar", "Import")}</button>
+      </div>
+      <div className="form-actions">
+        {initial.length > 0 && <button type="button" className="btn ghost danger" onClick={() => setTeam([])}><Ic n="trash" /> {tr("Limpar", "Clear")}</button>}
+        <span className="spacer" />
+        <button type="button" className="btn ghost" onClick={() => onDone()}>{tr("Cancelar", "Cancel")}</button>
+        <button type="button" className="btn primary" disabled={busy} onClick={save}><Ic n="check" /> {tr("Salvar time", "Save team")}</button>
+      </div>
+    </div>
+  );
+}
+
+// ================================================================== compartilhar
+function ShareButtons({ t, byId, matches }: { t: Tournament; byId: Record<string, Trainer>; matches: Match[] }) {
+  const url = `${location.origin}/tournament/${t.id}`;
+  const name = (id: string | null) => (id && byId[id]?.name) || "?";
+  const summary = () => {
+    if (t.status === "finished" && t.winner_id) {
+      return [`🏆 *${t.name}*`, `🥇 ${name(t.winner_id)}`, t.runner_up_id ? `🥈 ${name(t.runner_up_id)}` : null, t.third_id ? `🥉 ${name(t.third_id)}` : null, "", url].filter((x) => x !== null).join("\n");
+    }
+    const last = matches.filter((m) => m.winner_id && !m.is_bye).sort((a, b) => (b.played_at || "").localeCompare(a.played_at || "")).slice(0, 5);
+    const lines = last.map((m) => { const w = m.winner_id!, l = w === m.a_id ? m.b_id : m.a_id; const ws = w === m.a_id ? m.a_score : m.b_score, ls = w === m.a_id ? m.b_score : m.a_score; return `⚔️ ${name(w)} venceu ${name(l)}${t.best_of > 1 ? ` (${ws}–${ls})` : ""}`; });
+    return [`🔥 *${t.name}*${t.status === "running" ? tr(" — em andamento", " — in progress") : ""}`, ...(lines.length ? ["", tr("Últimos resultados:", "Latest results:"), ...lines] : []), "", url].join("\n");
+  };
+  const share = async () => {
+    if (navigator.share) { try { await navigator.share({ title: t.name, url }); return; } catch { /* cancelado */ } }
+    copyText(url);
+  };
+  return <>
+    <button className="btn sm" onClick={share}><Ic n="share" /> {tr("Compartilhar", "Share")}</button>
+    <a className="btn sm wa" href={`https://wa.me/?text=${encodeURIComponent(summary())}`} target="_blank" rel="noopener"><Ic n="share" /> WhatsApp</a>
+  </>;
 }

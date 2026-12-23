@@ -5,8 +5,9 @@ import { tr, locale } from "../lib/i18n";
 import { Ic } from "../lib/icons";
 import { PageHead, EmptyBox, PageLoading, ErrorBox, SearchInput, norm, MonImg, cssVars, TYPES, typeName, Select } from "../lib/ui";
 import { useAsync, dexById } from "../lib/data";
-import { listTrainers, getTrainer, listRanking, listTournaments, allParticipations, trainerMatches, sortRanking, supabase, q, useAuth, type Trainer } from "./api";
-import { Avatar, ElementChips, Modal, TrainerForm, ConfirmBtn, TrainerLink } from "./parts";
+import { listTrainers, getTrainer, listRanking, listTournaments, allParticipations, allMatches, listSeasons, sortRanking, supabase, q, useAuth, type Trainer } from "./api";
+import { badgesFor } from "./badges";
+import { Avatar, ElementChips, Modal, TrainerForm, ConfirmBtn, TeamStrip } from "./parts";
 
 const gradient = (types: string[]) => cssVars({ "--c1": `var(--t-${types[0] || "normal"})`, "--c2": `var(--t-${types[1] || types[0] || "normal"})` });
 
@@ -14,7 +15,7 @@ export default function Trainers() {
   const { isAdmin } = useAuth();
   const [sp, setSp] = useSearchParams();
   const [rev, setRev] = useState(0);
-  const { data, error } = useAsync(() => Promise.all([listTrainers(), listRanking(), dexById()]), [rev]);
+  const { data, error } = useAsync(() => Promise.all([listTrainers(), listRanking(), dexById(), listTournaments(), allParticipations(), allMatches(), listSeasons()]), [rev]);
   const [qq, setQ] = useState("");
   const [el, setEl] = useState("");
   const [edit, setEdit] = useState<Trainer | null | "new">(sp.get("new") === "1" ? "new" : null);
@@ -22,7 +23,8 @@ export default function Trainers() {
   const ranked = useMemo(() => (data ? sortRanking(data[1]) : []), [data]);
   if (error) return <ErrorBox error={error} />;
   if (!data) return <PageLoading />;
-  const [trainers, , dex] = data;
+  const [trainers, , dex, tours, parts, matches, seasons] = data;
+  const bd = { tours, parts, matches, seasons, dex };
   const pos = Object.fromEntries(ranked.map((r, i) => [r.id, { ...r, pos: i + 1 }]));
   const n = norm(qq);
   const list = trainers.filter((t) => (!n || norm(t.name + " " + (t.nickname || "")).includes(n)) && (!el || t.types.includes(el)));
@@ -57,6 +59,7 @@ export default function Trainers() {
                   <span title={tr("Pontos", "Points")}><Ic n="star" /> {r?.points ?? 0}</span>
                   <span title={tr("Posição no ranking", "Ranking position")}>#{r?.pos ?? "—"}</span>
                 </div>
+                {(() => { const got = badgesFor(t, bd).filter((b) => b.got); return got.length > 0 && <div className="tc-badges">{got.slice(0, 6).map((b) => <span key={b.id} title={`${b.name}: ${b.desc}`}>{b.icon}</span>)}{got.length > 6 && <small>+{got.length - 6}</small>}</div>; })()}
                 {fav && <span className="tc-fav" title={fav.name}><MonImg p={fav} /></span>}
               </Link>
             );
@@ -74,10 +77,14 @@ export function TrainerPage() {
   const nav = useNavigate();
   const [rev, setRev] = useState(0);
   const [editing, setEditing] = useState(false);
-  const { data, error } = useAsync(() => Promise.all([getTrainer(id), listRanking(), listTournaments(), allParticipations(), trainerMatches(id), listTrainers(), dexById()]), [id, rev]);
+  const { data, error } = useAsync(() => Promise.all([getTrainer(id), listRanking(), listTournaments(), allParticipations(), allMatches(), listTrainers(), dexById(), listSeasons()]), [id, rev]);
   if (error) return <ErrorBox error={error} />;
   if (!data) return <PageLoading />;
-  const [t, rank, tours, parts, matches, trainers, dex] = data;
+  const [t, rank, tours, parts, everyMatch, trainers, dex, seasons] = data;
+  const matches = everyMatch.filter((m) => m.a_id === t.id || m.b_id === t.id);
+  const badges = badgesFor(t, { tours, parts, matches: everyMatch, seasons, dex });
+  const teamIn = (tid: string) => parts.find((p) => p.tournament_id === tid && p.trainer_id === t.id)?.team || [];
+  const usage = (() => { const c = new Map<string, number>(); for (const p of parts) if (p.trainer_id === t.id) for (const m of p.team) c.set(m, (c.get(m) || 0) + 1); return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6); })();
   const ranked = sortRanking(rank);
   const pos = ranked.findIndex((r) => r.id === t.id) + 1;
   const r = ranked[pos - 1];
@@ -122,7 +129,7 @@ export function TrainerPage() {
           <div className="card-title"><Ic n="trophy" /><h2>{tr("Torneios", "Tournaments")}</h2><span className="spacer" /><span className="count"><b>{myTours.length}</b></span></div>
           {myTours.length ? <ul className="hist-list">{myTours.map((x) => {
             const p = place(x.id);
-            return <li key={x.id}><Link to={`/tournament/${x.id}`}><span className={`medal m${p}`}>{p ? ["", "🥇", "🥈", "🥉"][p] : <Ic n="trophy" />}</span><span><b>{x.name}</b><small className="muted">{x.status === "finished" ? (p ? [tr("Campeão", "Champion"), tr("Vice-campeão", "Runner-up"), tr("3º lugar", "3rd place")][p - 1] : tr("Participou", "Took part")) : x.status === "running" ? tr("Em andamento", "In progress") : tr("Inscrito", "Registered")}</small></span></Link></li>;
+            return <li key={x.id}><Link to={`/tournament/${x.id}`}><span className={`medal m${p}`}>{p ? ["", "🥇", "🥈", "🥉"][p] : <Ic n="trophy" />}</span><span><b>{x.name}</b><TeamStrip team={teamIn(x.id)} dex={dex} size={24} link={false} /><small className="muted">{x.status === "finished" ? (p ? [tr("Campeão", "Champion"), tr("Vice-campeão", "Runner-up"), tr("3º lugar", "3rd place")][p - 1] : tr("Participou", "Took part")) : x.status === "running" ? tr("Em andamento", "In progress") : tr("Inscrito", "Registered")}</small></span></Link></li>;
           })}</ul> : <p className="muted">{tr("Ainda não jogou nenhum torneio.", "Hasn't played any tournament yet.")}</p>}
         </section>
         <section className="card">
@@ -131,17 +138,41 @@ export function TrainerPage() {
             const won = m.winner_id === t.id;
             const opp = byId[(m.a_id === t.id ? m.b_id : m.a_id) || ""];
             const my = m.a_id === t.id ? m.a_score : m.b_score, their = m.a_id === t.id ? m.b_score : m.a_score;
-            return <li key={m.id}><Link to={`/tournament/${m.tournament_id}`}><span className={`wl ${won ? "w" : "l"}`}>{won ? "V" : "D"}</span><span><b>{tr("contra", "vs")} {opp?.name || "?"}</b><small className="muted">{tourById[m.tournament_id]?.name} · {my}–{their}{m.played_at ? ` · ${new Date(m.played_at).toLocaleDateString(locale)}` : ""}</small></span></Link></li>;
+            return <li key={m.id}><Link to={opp ? `/versus?a=${t.id}&b=${opp.id}` : `/tournament/${m.tournament_id}`}><span className={`wl ${won ? "w" : "l"}`}>{won ? "V" : "D"}</span><span><b>{tr("contra", "vs")} {opp?.name || "?"}</b><small className="muted">{tourById[m.tournament_id]?.name} · {my}–{their}{m.played_at ? ` · ${new Date(m.played_at).toLocaleDateString(locale)}` : ""}</small></span></Link></li>;
           })}</ul> : <p className="muted">{tr("Nenhuma partida registrada.", "No matches recorded.")}</p>}
         </section>
       </div>
       {editing && <Modal title={tr("Editar treinador", "Edit trainer")} onClose={() => setEditing(false)} wide><TrainerForm initial={t} onDone={(s) => { setEditing(false); if (s) setRev((x) => x + 1); }} /></Modal>}
-      <p className="muted" style={{ marginTop: 18, fontSize: ".85rem" }}>{tr("Rivais frequentes:", "Frequent rivals:")} {(() => {
-        const cnt = new Map<string, number>();
-        for (const m of matches) { const o = m.a_id === t.id ? m.b_id : m.a_id; if (o) cnt.set(o, (cnt.get(o) || 0) + 1); }
-        const top = [...cnt.entries()].sort((a, b) => b[1] - a[1]).slice(0, 3);
-        return top.length ? top.map(([o, c], i) => <span key={o}>{i > 0 && ", "}<TrainerLink t={byId[o]} avatar={false} /> ({c})</span>) : "—";
-      })()}</p>
+      <section className="card section">
+        <div className="card-title"><Ic n="badge" /><h2>{tr("Conquistas", "Achievements")}</h2><span className="spacer" /><span className="count"><b>{badges.filter((x) => x.got).length}</b>/{badges.length}</span></div>
+        <div className="badge-grid">{badges.map((x) => (
+          <div key={x.id} className={`badge-card${x.got ? " got" : ""}`} title={x.desc}>
+            <span className="bc-icon">{x.icon}</span>
+            <span><b>{x.name}</b><small>{x.desc}</small>{x.detail && <em>{x.detail}</em>}</span>
+          </div>
+        ))}</div>
+      </section>
+
+      <div className="grid cols-2">
+        <section className="card">
+          <div className="card-title"><Ic n="ball" /><h2>{tr("Pokémon mais usados", "Most used Pokémon")}</h2></div>
+          {usage.length ? <div className="usage-grid sm">{usage.map(([id, c]) => dex[id] && (
+            <Link key={id} to={`/pokemon/${id}`} className="usage"><MonImg p={dex[id]} alt={dex[id].name} /><b>{dex[id].name}</b><small>{c} {c === 1 ? tr("torneio", "tournament") : tr("torneios", "tournaments")}</small></Link>
+          ))}</div> : <p className="muted">{tr("Nenhum time registrado ainda.", "No team recorded yet.")}</p>}
+        </section>
+        <section className="card">
+          <div className="card-title"><Ic n="versus" /><h2>{tr("Confronto direto", "Head to head")}</h2></div>
+          {(() => {
+            const cnt = new Map<string, [number, number]>();
+            for (const m of matches) { const o = m.a_id === t.id ? m.b_id : m.a_id; if (!o) continue; const c = cnt.get(o) || [0, 0]; c[m.winner_id === t.id ? 0 : 1]++; cnt.set(o, c); }
+            const top = [...cnt.entries()].sort((a, b) => b[1][0] + b[1][1] - (a[1][0] + a[1][1])).slice(0, 5);
+            return top.length ? <ul className="hist-list">{top.map(([o, [w, l]]) => byId[o] && (
+              <li key={o}><Link to={`/versus?a=${t.id}&b=${o}`}><Avatar t={byId[o]} size={30} /><span><b>{tr("contra", "vs")} {byId[o].name}</b><small className="muted">{w}V – {l}D</small></span></Link></li>
+            ))}</ul> : <p className="muted">{tr("Sem partidas ainda.", "No matches yet.")}</p>;
+          })()}
+          <div className="vs-pick"><Select value="" onChange={(o) => o && nav(`/versus?a=${t.id}&b=${o}`)} placeholder={tr("Comparar com…", "Compare with…")} options={trainers.filter((x) => x.id !== t.id).map((x) => ({ value: x.id, label: x.name }))} /></div>
+        </section>
+      </div>
     </>
   );
 }

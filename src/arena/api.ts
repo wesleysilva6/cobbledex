@@ -1,11 +1,9 @@
 // Arena: cliente Supabase, tipos e regras dos torneios (chaveamento, pontos corridos, avanço de vencedores).
-import { createClient, type Session } from "@supabase/supabase-js";
-import { createContext, useContext, useEffect, useState } from "react";
+import { useEffect, useRef } from "react";
 import { tr } from "../lib/i18n";
-
-const URL = import.meta.env.VITE_SUPABASE_URL as string;
-const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
-export const supabase = createClient(URL, KEY, { auth: { persistSession: true, autoRefreshToken: true } });
+import { supabase } from "./client";
+export { supabase };
+export { AuthCtx, useAuth, useAuthState, loadClient } from "./auth";
 
 // ------------------------------------------------------------------ tipos
 export type Trainer = {
@@ -20,7 +18,9 @@ export type Tournament = {
   group_count: number; qualifiers: number; ko_draw: "cross" | "random"; repechage: boolean; status: "draft" | "running" | "finished";
   type_restriction: string[]; prizes: Prize[]; points: Points; starts_at: string | null;
   winner_id: string | null; runner_up_id: string | null; third_id: string | null; created_at: string; finished_at: string | null;
+  season_id: string | null;
 };
+export type Season = { id: string; name: string; starts_on: string; ends_on: string | null; champion_id: string | null; created_at: string };
 export type Match = {
   id: string; tournament_id: string; round: number; slot: number; a_id: string | null; b_id: string | null;
   a_score: number; b_score: number; winner_id: string | null; is_bye: boolean; played_at: string | null;
@@ -28,7 +28,8 @@ export type Match = {
 };
 /** main: chave principal (ou pontos corridos) · group/ko: grupos + mata-mata · rep: 1ª rodada (group_no 0) e repescagem (group_no 1; 2+ = desempates). */
 export type Stage = "main" | "group" | "ko" | "rep";
-export type Participant = { trainer_id: string; seed: number | null; group_no: number | null };
+export type Participant = { trainer_id: string; seed: number | null; group_no: number | null; team: string[] };
+export type Participation = { tournament_id: string; trainer_id: string; team: string[] };
 export type RankRow = Pick<Trainer, "id" | "name" | "nickname" | "photo_url" | "types" | "favorite_pokemon"> & {
   titles: number; runner_ups: number; thirds: number; tournaments: number; wins: number; losses: number; points: number;
 };
@@ -41,40 +42,52 @@ export async function q<T>(p: PromiseLike<{ data: T | null; error: { message: st
   return data as T;
 }
 
-// ------------------------------------------------------------------ sessão / admin
-type Auth = { session: Session | null; isAdmin: boolean; ready: boolean; refresh: () => Promise<void> };
-export const AuthCtx = createContext<Auth>({ session: null, isAdmin: false, ready: false, refresh: async () => {} });
-export const useAuth = () => useContext(AuthCtx);
-
-export function useAuthState(): Auth {
-  const [session, setSession] = useState<Session | null>(null);
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [ready, setReady] = useState(false);
-  const check = async (s: Session | null) => {
-    setSession(s);
-    if (!s) { setIsAdmin(false); setReady(true); return; }
-    // o primeiro usuário logado vira admin; depois disso só confirma
-    const { data } = await supabase.rpc("claim_admin");
-    setIsAdmin(!!data);
-    setReady(true);
-  };
-  useEffect(() => {
-    supabase.auth.getSession().then(({ data }) => check(data.session));
-    const { data: sub } = supabase.auth.onAuthStateChange((_e, s) => { check(s); });
-    return () => sub.subscription.unsubscribe();
-  }, []);
-  return { session, isAdmin, ready, refresh: async () => { const { data } = await supabase.auth.getSession(); await check(data.session); } };
-}
-
 // ------------------------------------------------------------------ leitura
 export const listTrainers = () => q<Trainer[]>(supabase.from("trainers").select("*").order("name"));
 export const getTrainer = (id: string) => q<Trainer>(supabase.from("trainers").select("*").eq("id", id).single());
 export const listTournaments = () => q<Tournament[]>(supabase.from("tournaments").select("*").order("created_at", { ascending: false }));
 export const getTournament = (id: string) => q<Tournament>(supabase.from("tournaments").select("*").eq("id", id).single());
-export const listParticipants = (tid: string) => q<Participant[]>(supabase.from("tournament_participants").select("trainer_id, seed, group_no").eq("tournament_id", tid).order("seed"));
+export const listParticipants = (tid: string) => q<Participant[]>(supabase.from("tournament_participants").select("trainer_id, seed, group_no, team").eq("tournament_id", tid).order("seed"));
 export const listMatches = (tid: string) => q<Match[]>(supabase.from("matches").select("*").eq("tournament_id", tid).order("round").order("slot"));
-export const listRanking = () => q<RankRow[]>(supabase.from("ranking").select("*"));
-export const allParticipations = () => q<{ tournament_id: string; trainer_id: string }[]>(supabase.from("tournament_participants").select("tournament_id, trainer_id"));
+/** Ranking de uma temporada (null = todas as temporadas). */
+export const listRanking = (season: string | null = null) => q<RankRow[]>(supabase.rpc("ranking_for", { p_season: season }));
+export const allParticipations = () => q<Participation[]>(supabase.from("tournament_participants").select("tournament_id, trainer_id, team"));
+export const allMatches = () => q<Match[]>(supabase.from("matches").select("*").not("winner_id", "is", null).eq("is_bye", false).order("played_at", { ascending: false }));
+export const listSeasons = () => q<Season[]>(supabase.from("seasons").select("*").order("starts_on", { ascending: false }).order("created_at", { ascending: false }));
+/** Temporada atual: a mais recente ainda aberta. */
+export const currentSeason = (ss: Season[]) => ss.find((s) => !s.ends_on) ?? null;
+
+/** Encerra a temporada aberta (o 1º do ranking dela vira o campeão) e abre outra. */
+export async function newSeason(name: string, seasons: Season[]) {
+  const cur = currentSeason(seasons);
+  if (cur) {
+    const top = sortRanking(await listRanking(cur.id))[0];
+    await q(supabase.from("seasons").update({ ends_on: new Date().toISOString().slice(0, 10), champion_id: top && top.points > 0 ? top.id : null }).eq("id", cur.id).select());
+  }
+  const created = await q<Season>(supabase.from("seasons").insert({ name }).select().single());
+  // torneios que ainda nem começaram passam para a temporada nova
+  if (cur) await q(supabase.from("tournaments").update({ season_id: created.id }).eq("season_id", cur.id).eq("status", "draft").select());
+  return created;
+}
+export const saveTeam = (tid: string, trainer: string, team: string[]) =>
+  q(supabase.from("tournament_participants").update({ team: team.slice(0, 6) }).eq("tournament_id", tid).eq("trainer_id", trainer).select());
+
+/** Recarrega quando algo muda no banco (Supabase Realtime). Várias mudanças seguidas viram uma recarga só. */
+export function useLive(key: string, subs: { table: string; filter?: string }[], onChange: () => void) {
+  const cb = useRef(onChange);
+  cb.current = onChange;
+  useEffect(() => {
+    let timer: number | undefined;
+    const ch = supabase.channel(`live:${key}:${Math.random().toString(36).slice(2)}`);
+    for (const s of subs) ch.on("postgres_changes" as never, { event: "*", schema: "public", table: s.table, ...(s.filter ? { filter: s.filter } : {}) }, () => {
+      clearTimeout(timer);
+      timer = window.setTimeout(() => cb.current(), 350);
+    });
+    ch.subscribe();
+    return () => { clearTimeout(timer); supabase.removeChannel(ch); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [key]);
+}
 export const trainerMatches = (id: string) => q<Match[]>(supabase.from("matches").select("*").or(`a_id.eq.${id},b_id.eq.${id}`).not("winner_id", "is", null).eq("is_bye", false).order("played_at", { ascending: false }));
 
 /** Ranking: pontos, depois títulos, vitórias e menos derrotas. O 1º é o "Mestre Pokémon". */
@@ -148,23 +161,45 @@ export function buildLeague(tid: string, players: string[], stage: Stage = "main
 }
 
 export type Standing = { id: string; played: number; wins: number; losses: number; gf: number; ga: number; pts: number };
-/** Classificação dos pontos corridos: 3 pontos por vitória; desempate por saldo de vitórias nas partidas (games) e confronto direto. */
+/**
+ * Classificação dos pontos corridos: 3 pontos por vitória. Empate em pontos: mini-tabela só entre os empatados
+ * (pontos e saldo nos jogos entre eles, aplicada de novo se ainda sobrar empate), depois saldo geral, vitórias nas partidas (games) e vitórias.
+ */
 export function standings(players: string[], matches: Match[]): Standing[] {
   const st = new Map(players.map((id) => [id, { id, played: 0, wins: 0, losses: 0, gf: 0, ga: 0, pts: 0 }]));
-  for (const m of matches) {
-    if (!m.winner_id || !m.a_id || !m.b_id) continue;
-    const a = st.get(m.a_id), b = st.get(m.b_id);
-    if (!a || !b) continue;
+  const played = matches.filter((m) => m.winner_id && m.a_id && m.b_id && st.has(m.a_id) && st.has(m.b_id));
+  for (const m of played) {
+    const a = st.get(m.a_id!)!, b = st.get(m.b_id!)!;
     a.played++; b.played++;
     a.gf += m.a_score; a.ga += m.b_score; b.gf += m.b_score; b.ga += m.a_score;
     const w = m.winner_id === m.a_id ? a : b, l = w === a ? b : a;
     w.wins++; w.pts += 3; l.losses++;
   }
-  const h2h = (x: string, y: string) => {
-    const m = matches.find((k) => k.winner_id && ((k.a_id === x && k.b_id === y) || (k.a_id === y && k.b_id === x)));
-    return m ? (m.winner_id === x ? -1 : 1) : 0;
+  const overall = (x: Standing, y: Standing) => (y.gf - y.ga) - (x.gf - x.ga) || y.gf - x.gf || y.wins - x.wins;
+  const tie = (block: Standing[]): Standing[] => {
+    if (block.length < 2) return block;
+    const ids = new Set(block.map((s) => s.id));
+    const mini = new Map(block.map((s) => [s.id, { pts: 0, diff: 0 }]));
+    for (const m of played) {
+      if (!ids.has(m.a_id!) || !ids.has(m.b_id!)) continue;
+      const a = mini.get(m.a_id!)!, b = mini.get(m.b_id!)!;
+      a.diff += m.a_score - m.b_score; b.diff += m.b_score - m.a_score;
+      (m.winner_id === m.a_id ? a : b).pts += 3;
+    }
+    const key = (s: Standing) => `${mini.get(s.id)!.pts}:${mini.get(s.id)!.diff}`;
+    const sorted = [...block].sort((x, y) => mini.get(y.id)!.pts - mini.get(x.id)!.pts || mini.get(y.id)!.diff - mini.get(x.id)!.diff);
+    const groups = chunkBy(sorted, key);
+    if (groups.length === 1) return sorted.sort(overall); // a mini-tabela não separou ninguém
+    return groups.flatMap((g) => tie(g));
   };
-  return [...st.values()].sort((a, b) => b.pts - a.pts || (b.gf - b.ga) - (a.gf - a.ga) || b.gf - a.gf || h2h(a.id, b.id));
+  const byPts = [...st.values()].sort((a, b) => b.pts - a.pts);
+  return chunkBy(byPts, (s) => String(s.pts)).flatMap((g) => tie(g));
+}
+/** Agrupa itens vizinhos com a mesma chave (a lista já vem ordenada). */
+function chunkBy<T>(xs: T[], key: (x: T) => string): T[][] {
+  const out: T[][] = [];
+  for (const x of xs) { const last = out[out.length - 1]; if (last && key(last[0]) === key(x)) last.push(x); else out.push([x]); }
+  return out;
 }
 
 // ------------------------------------------------------------------ grupos + mata-mata
