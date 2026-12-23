@@ -25,6 +25,9 @@ const P: Record<string, string> = {
   fairy: `<path d="M12 1.6c1 5.8 3 8.2 9.4 10.4-6.4 2.2-8.4 4.6-9.4 10.4-1-5.8-3-8.2-9.4-10.4 6.4-2.2 8.4-4.6 9.4-10.4z"/><circle cx="19.4" cy="4.4" r="1.5"/><circle cx="4.6" cy="19.6" r="1.1"/>`,
 };
 
+/** Conteúdo SVG (24×24) do ícone do tipo, para desenhar dentro de outro <svg>. */
+export const typeSvg = (tp: string) => P[tp] || "";
+
 /** <svg> do tipo. Herda a cor do texto (currentColor); recortes usam --tc. */
 export function TypeIcon({ tp, className = "ticon" }: { tp: string; className?: string }) {
   if (!P[tp]) return null;

@@ -46,6 +46,7 @@ const D: Record<string, [string, string]> = {
   n_compare: ["Comparar", "Compare"],
   n_team: ["Montar time", "Team builder"],
   n_versus: ["Confronto direto", "Head to head"],
+  n_wheel: ["Roleta", "Wheel"],
   n_items: ["Itens", "Items"],
   n_berries: ["Frutas", "Berries"],
   n_fossils: ["Fósseis", "Fossils"],

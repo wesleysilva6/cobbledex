@@ -37,6 +37,7 @@ const TrainerPage = pick(() => import("./arena/Trainers"), "TrainerPage");
 const Ranking = lazy(() => import("./arena/Ranking"));
 const Versus = lazy(() => import("./arena/Versus"));
 const Team = lazy(() => import("./pages/Team"));
+const Wheel = lazy(() => import("./pages/Wheel"));
 const Admin = lazy(() => import("./arena/Admin"));
 
 const mobile = () => matchMedia("(max-width: 980px)").matches;
@@ -149,6 +150,7 @@ export default function App() {
           <Route path="/trainer/:id" element={<TrainerPage />} />
           <Route path="/ranking" element={<Ranking />} />
           <Route path="/versus" element={<Versus />} />
+          <Route path="/wheel" element={<Wheel />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
