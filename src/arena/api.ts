@@ -16,7 +16,7 @@ export type Points = { "1": number; "2": number; "3": number; win: number };
 export type Tournament = {
   id: string; name: string; description: string | null; rules: string | null;
   format: "elimination" | "league" | "groups"; best_of: number;
-  group_count: number; qualifiers: number; ko_draw: "cross" | "random"; status: "draft" | "running" | "finished";
+  group_count: number; qualifiers: number; ko_draw: "cross" | "random"; repechage: boolean; status: "draft" | "running" | "finished";
   type_restriction: string[]; prizes: Prize[]; points: Points; starts_at: string | null;
   winner_id: string | null; runner_up_id: string | null; third_id: string | null; created_at: string; finished_at: string | null;
 };
@@ -25,7 +25,8 @@ export type Match = {
   a_score: number; b_score: number; winner_id: string | null; is_bye: boolean; played_at: string | null;
   stage: Stage; group_no: number;
 };
-export type Stage = "main" | "group" | "ko";
+/** main: chave principal (ou pontos corridos) · group/ko: grupos + mata-mata · rep: 1ª rodada (group_no 0) e repescagem (group_no 1; 2+ = desempates). */
+export type Stage = "main" | "group" | "ko" | "rep";
 export type Participant = { trainer_id: string; seed: number | null; group_no: number | null };
 export type RankRow = Pick<Trainer, "id" | "name" | "nickname" | "photo_url" | "types" | "favorite_pokemon"> & {
   titles: number; runner_ups: number; thirds: number; tournaments: number; wins: number; losses: number; points: number;
@@ -123,7 +124,7 @@ function bracketFromSlots(tid: string, slots: (string | null)[], stage: Stage): 
   return ms;
 }
 /** Chave por sementes (a 1ª enfrenta a última); faltando gente, as melhores sementes ganham folga. */
-const seededSlots = (seeds: string[]) => { const size = nextPow2(seeds.length); return seedOrder(size).map((s) => seeds[s - 1] ?? null); };
+export const seededSlots = (seeds: string[]) => { const size = nextPow2(seeds.length); return seedOrder(size).map((s) => seeds[s - 1] ?? null); };
 
 /** Gera todas as partidas do mata-mata. */
 export const buildBracket = (tid: string, players: string[]) => bracketFromSlots(tid, seededSlots(players), "main");
@@ -221,12 +222,127 @@ export async function clearKnockout(t: Tournament) {
   await refreshPodium(t.id);
 }
 
+// ------------------------------------------------------------------ mata-mata com repescagem
+// Quando o nº de jogadores não é potência de 2, em vez de dar folga: todos jogam a 1ª rodada; os vencedores
+// entram na chave e os perdedores (mais quem sobrou, se o nº for ímpar) jogam a repescagem todos contra todos.
+// Os melhores da repescagem completam a chave. Empate que a tabela não desfaz (ex.: 3 com 1V 1D) vira rodada de desempate.
+export const isPow2 = (n: number) => n > 0 && (n & (n - 1)) === 0;
+export const usesRepechage = (t: Pick<Tournament, "format" | "repechage">, n: number) => t.format === "elimination" && t.repechage && n > 2 && !isPow2(n);
+/** Tamanho da chave principal: a menor potência de 2 acima do nº de vencedores da 1ª rodada (6 jogadores → 3 vencedores → chave de 4). */
+export const repBracketSize = (n: number) => 2 ** (Math.floor(Math.log2(Math.floor(n / 2))) + 1);
+/** Contas da repescagem para `n` jogadores (para mostrar antes de iniciar). */
+export function repechageCounts(n: number) {
+  const winners = Math.floor(n / 2), pool = n - winners, size = repBracketSize(n);
+  return { opening: winners, winners, pool, spots: size - winners, size, poolMatches: (pool * (pool - 1)) / 2, total: winners + (pool * (pool - 1)) / 2 + size - 1 + (size >= 4 ? 1 : 0) };
+}
+
+/** 1ª rodada: pares na ordem da lista; com nº ímpar, o último fica sem partida e vai para a repescagem. */
+export function buildOpening(tid: string, players: string[]): NewMatch[] {
+  return Array.from({ length: Math.floor(players.length / 2) }, (_, s) => ({
+    tournament_id: tid, round: 1, slot: s, a_id: players[s * 2], b_id: players[s * 2 + 1], a_score: 0, b_score: 0, winner_id: null, is_bye: false, stage: "rep" as Stage, group_no: 0,
+  }));
+}
+
+const sameSet = (a: string[], b: string[]) => a.length === b.length && a.every((x) => b.includes(x));
+const loserOf = (m: Match) => (m.winner_id ? (m.winner_id === m.a_id ? m.b_id : m.a_id) : null);
+const levelPlayers = (ms: Match[]) => [...new Set(ms.flatMap((m) => [m.a_id, m.b_id]).filter((x): x is string => !!x))];
+
+export type RepLevel = { g: number; players: string[]; need: number; matches: Match[]; table: Standing[] };
+export type RepPlan = {
+  winners: string[]; pool: string[]; leftover: string | null; spots: number; size: number;
+  openingDone: boolean; levels: RepLevel[];
+  /** fase que falta criar (nível da repescagem e quem joga) */
+  create: { g: number; players: string[] } | null;
+  /** classificados da repescagem, quando ela terminou */
+  qualifiers: string[] | null;
+};
+
+/** Lê as partidas e diz em que pé está a repescagem. */
+export function repechagePlan(players: string[], matches: Match[]): RepPlan {
+  const rep = matches.filter((m) => m.stage === "rep");
+  const opening = rep.filter((m) => m.group_no === 0).sort((a, b) => a.slot - b.slot);
+  const inOpening = opening.flatMap((m) => [m.a_id, m.b_id]);
+  const leftover = players.find((p) => !inOpening.includes(p)) ?? null;
+  const size = repBracketSize(players.length);
+  const winners = opening.map((m) => m.winner_id).filter((x): x is string => !!x);
+  const openingDone = opening.length > 0 && opening.every((m) => m.winner_id);
+  const pool = openingDone ? [...opening.map((m) => loserOf(m)!), ...(leftover ? [leftover] : [])] : [];
+  const spots = size - opening.length;
+  const plan: RepPlan = { winners, pool, leftover, spots, size, openingDone, levels: [], create: null, qualifiers: null };
+  if (!openingDone) return plan;
+
+  const chosen: string[] = [];
+  let candidates = pool, need = spots;
+  for (let g = 1; ; g++) {
+    const ms = rep.filter((m) => m.group_no === g);
+    if (!ms.length || !sameSet(levelPlayers(ms), candidates)) { plan.create = { g, players: candidates }; return plan; }
+    const table = standings(candidates, ms);
+    plan.levels.push({ g, players: candidates, need, matches: ms, table });
+    if (!ms.every((m) => m.winner_id)) return plan;
+    const key = (s: Standing) => `${s.pts}|${s.gf - s.ga}|${s.gf}`;
+    const cut = table[need - 1], next = table[need];
+    const tied = next && key(cut) === key(next) ? table.filter((s) => key(s) === key(cut)) : [];
+    if (tied.length >= 3) { // empate em 3 ou mais na linha de corte: confronto direto não resolve, joga-se um desempate
+      const above = table.slice(0, table.findIndex((s) => key(s) === key(cut))).map((s) => s.id);
+      chosen.push(...above);
+      need -= above.length;
+      candidates = tied.map((s) => s.id);
+      continue;
+    }
+    chosen.push(...table.slice(0, need).map((s) => s.id));
+    plan.qualifiers = chosen;
+    return plan;
+  }
+}
+
+/** Evita revanche da 1ª rodada logo na chave: se dois que já se enfrentaram caírem juntos, troca o adversário com outro confronto. */
+export function avoidRematches(slots: (string | null)[], opening: Pick<Match, "a_id" | "b_id">[]): (string | null)[] {
+  const met = (x: string | null, y: string | null) => !!x && !!y && opening.some((m) => (m.a_id === x && m.b_id === y) || (m.a_id === y && m.b_id === x));
+  const s = [...slots];
+  for (let i = 0; i < s.length; i += 2) {
+    if (!met(s[i], s[i + 1])) continue;
+    for (let j = 0; j < s.length; j += 2) {
+      if (j !== i && s[j + 1] && !met(s[i], s[j + 1]) && !met(s[j], s[i + 1])) { [s[i + 1], s[j + 1]] = [s[j + 1], s[i + 1]]; break; }
+    }
+  }
+  return s;
+}
+
+/** Cria/refaz as fases seguintes da repescagem conforme os resultados (chamado a cada resultado lançado). */
+export async function syncRepechage(tid: string) {
+  const [ms, parts] = await Promise.all([listMatches(tid), listParticipants(tid)]);
+  if (!ms.some((m) => m.stage === "rep" && m.group_no === 0)) return;
+  const plan = repechagePlan(parts.map((p) => p.trainer_id), ms);
+  const delMain = async () => { if (ms.some((m) => m.stage === "main")) await q(supabase.from("matches").delete().eq("tournament_id", tid).eq("stage", "main").select()); };
+  const delLevelsFrom = async (g: number) => { if (ms.some((m) => m.stage === "rep" && m.group_no >= g)) await q(supabase.from("matches").delete().eq("tournament_id", tid).eq("stage", "rep").gte("group_no", g).select()); };
+
+  if (!plan.openingDone) { await delLevelsFrom(1); await delMain(); return; }
+  if (plan.create) {
+    await delLevelsFrom(plan.create.g); await delMain();
+    await q(supabase.from("matches").insert(buildLeague(tid, plan.create.players, "rep", plan.create.g)).select());
+    return;
+  }
+  const lastG = plan.levels[plan.levels.length - 1].g;
+  await delLevelsFrom(lastG + 1); // desempates que ficaram sobrando depois de uma correção
+  if (!plan.qualifiers) { await delMain(); return; }
+  const slots = avoidRematches(seededSlots([...plan.winners, ...plan.qualifiers]), ms.filter((m) => m.stage === "rep" && m.group_no === 0));
+  const cur = ms.filter((m) => m.stage === "main" && m.round === 1).sort((a, b) => a.slot - b.slot).flatMap((m) => [m.a_id, m.b_id]);
+  if (cur.length === slots.length && cur.every((x, i) => x === slots[i])) return; // a chave já está certa
+  await delMain();
+  await q(supabase.from("matches").insert(bracketFromSlots(tid, slots, "main")).select());
+}
+
+/** Fase da partida, para travar a edição de uma fase quando a seguinte já tem resultado. */
+export const phaseOf = (m: Match) => (m.stage === "rep" ? m.group_no : Number.MAX_SAFE_INTEGER);
+export const phaseLocked = (m: Match, all: Match[]) => all.some((x) => phaseOf(x) > phaseOf(m) && x.winner_id && !x.is_bye);
+
 // ------------------------------------------------------------------ escrita (admin)
 /** Grava o resultado de uma partida e, no mata-mata, leva o vencedor (e o perdedor da semi) adiante. */
 export async function setResult(t: Tournament, all: Match[], m: Match, aScore: number, bScore: number, winner: string | null) {
   await q(supabase.from("matches").update({ a_score: aScore, b_score: bScore, winner_id: winner, played_at: winner ? new Date().toISOString() : null }).eq("id", m.id).select());
   const matches = all.map((x) => (x.id === m.id ? { ...x, a_score: aScore, b_score: bScore, winner_id: winner } : x));
-  if (m.stage !== "group" && t.format !== "league") await propagate(matches.filter((x) => x.stage === m.stage), { ...m, winner_id: winner });
+  if (m.stage === "rep") await syncRepechage(t.id);
+  else if (m.stage !== "group" && t.format !== "league") await propagate(matches.filter((x) => x.stage === m.stage), { ...m, winner_id: winner });
   await refreshPodium(t.id);
 }
 
@@ -287,7 +403,7 @@ export async function startTournament(t: Tournament, players: string[], shuffle:
     ms = Array.from({ length: t.group_count }, (_, i) => buildLeague(t.id, players.filter((p) => groups.get(p) === i + 1), "group", i + 1)).flat();
   } else {
     const list = shuffle ? shuffleArr(players) : players;
-    ms = t.format === "elimination" ? buildBracket(t.id, list) : buildLeague(t.id, list);
+    ms = t.format !== "elimination" ? buildLeague(t.id, list) : usesRepechage(t, list.length) ? buildOpening(t.id, list) : buildBracket(t.id, list);
   }
   if (ms.length) await q(supabase.from("matches").insert(ms).select());
   await q(supabase.from("tournaments").update({ status: "running", winner_id: null, runner_up_id: null, third_id: null, finished_at: null }).eq("id", t.id).select());

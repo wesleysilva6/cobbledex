@@ -1,4 +1,5 @@
 // Ranking geral: quem é o grande Mestre Pokémon do servidor.
+import { useState } from "react";
 import { Link } from "react-router-dom";
 import { tr } from "../lib/i18n";
 import { Ic } from "../lib/icons";
@@ -6,9 +7,11 @@ import { PageHead, EmptyBox, PageLoading, ErrorBox, cssVars } from "../lib/ui";
 import { useAsync } from "../lib/data";
 import { listRanking, listTournaments, sortRanking, DEFAULT_POINTS, type RankRow } from "./api";
 import { Avatar, ElementChips } from "./parts";
+import { ShareModal, rankingImage } from "./share";
 
 export default function Ranking() {
   const { data, error } = useAsync(() => Promise.all([listRanking(), listTournaments()]));
+  const [sharing, setSharing] = useState(false);
   if (error) return <ErrorBox error={error} />;
   if (!data) return <PageLoading />;
   const rows = sortRanking(data[0]);
@@ -18,7 +21,9 @@ export default function Ranking() {
 
   return (
     <>
-      <PageHead title={tr("Ranking", "Ranking")} eyebrow="Arena" lead={tr(`Quem é o grande Mestre Pokémon? Pontos somados de ${finished} torneio(s) encerrado(s).`, `Who is the great Pokémon Master? Points from ${finished} finished tournament(s).`)} />
+      <PageHead title={tr("Ranking", "Ranking")} eyebrow="Arena" lead={tr(`Quem é o grande Mestre Pokémon? Pontos somados de ${finished} torneio(s) encerrado(s).`, `Who is the great Pokémon Master? Points from ${finished} finished tournament(s).`)}
+        right={rows.length ? <button className="btn" onClick={() => setSharing(true)}><Ic n="share" /> {tr("Compartilhar ranking", "Share ranking")}</button> : undefined} />
+      {sharing && <ShareModal title={tr("Compartilhar ranking", "Share ranking")} filename="cobbledex-ranking.png" render={() => rankingImage(rows)} onClose={() => setSharing(false)} />}
       {!rows.length ? <EmptyBox icon="medal">{tr("Ainda não há treinadores. O admin cadastra pela tela de Treinadores.", "No trainers yet. The admin registers them on the Trainers page.")}</EmptyBox> : <>
         {podium.length > 0 && podium[0].points > 0 && (
           <div className="podium">

@@ -393,3 +393,9 @@ textarea.input { height: auto; min-height: 70px; padding: 10px 12px; resize: ver
 .lf-submit { height: 46px; justify-content: center; margin-top: 4px; font-size: .95rem; }
 .login-page { display: grid; place-items: center; min-height: calc(100vh - var(--topbar) - 200px); }
 .login-page .card { width: min(420px, 100%); padding: 28px; }
+
+/* compartilhar imagem (ranking / campeão) */
+.share-prev { display: grid; place-items: center; min-height: 240px; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; padding: 10px; }
+.share-prev img { display: block; width: auto; max-width: 100%; max-height: 52vh; border-radius: 10px; }
+.share-box textarea { font-size: .88rem; }
+.cb-share { position: absolute; top: 14px; right: 14px; z-index: 1; }

@@ -9,9 +9,11 @@ import {
   supabase, q, useAuth, listTournaments, getTournament, listParticipants, listMatches, listTrainers, allParticipations,
   startTournament, resetTournament, setResult, standings, refreshPodium, DEFAULT_POINTS,
   groupTables, groupLetter, knockoutSlots, generateKnockout, clearKnockout,
+  usesRepechage, repechageCounts, repechagePlan, phaseLocked,
   type Tournament, type Trainer, type Match, type Prize, type Points, type Participant,
 } from "./api";
 import { Avatar, ElementChips, Modal, TypePicker, ConfirmBtn, TrainerLink } from "./parts";
+import { ShareModal, championImage, championCaption } from "./share";
 
 const FORMAT: Record<string, [string, string, string]> = {
   elimination: ["Mata-mata", "Single elimination", "bracket"],
@@ -85,6 +87,7 @@ function TournamentForm({ initial, onDone }: { initial?: Tournament; onDone: (t?
   const [groupCount, setGroupCount] = useState(String(initial?.group_count || 2));
   const [qualifiers, setQualifiers] = useState(String(initial?.qualifiers || 2));
   const [koDraw, setKoDraw] = useState<Tournament["ko_draw"]>(initial?.ko_draw || "cross");
+  const [repechage, setRepechage] = useState(initial?.repechage ?? true);
   const [startsAt, setStarts] = useState(initial?.starts_at || "");
   const [types, setTypes] = useState<string[]>(initial?.type_restriction || []);
   const [prizes, setPrizes] = useState<Prize[]>(initial?.prizes?.length ? initial.prizes : [{ place: 1, prize: "" }]);
@@ -99,7 +102,7 @@ function TournamentForm({ initial, onDone }: { initial?: Tournament; onDone: (t?
     setBusy(true); setErr("");
     try {
       const row = {
-        name: name.trim(), description: description.trim() || null, rules: rules.trim() || null, format, best_of: +bestOf, group_count: +groupCount, qualifiers: +qualifiers, ko_draw: koDraw,
+        name: name.trim(), description: description.trim() || null, rules: rules.trim() || null, format, best_of: +bestOf, group_count: +groupCount, qualifiers: +qualifiers, ko_draw: koDraw, repechage,
         starts_at: startsAt || null, type_restriction: types, prizes: prizes.filter((p) => p.prize.trim()).map((p) => ({ place: p.place, prize: p.prize.trim() })), points,
       };
       const saved = initial
@@ -127,6 +130,12 @@ function TournamentForm({ initial, onDone }: { initial?: Tournament; onDone: (t?
           <label>{tr("Data", "Date")}<input className="input" type="date" value={startsAt} onChange={(e) => setStarts(e.target.value)} /></label>
         </div>
       </div>
+      {format === "elimination" && (
+        <div className="tf-block">
+          <Switch label={tr("Repescagem", "Repechage")} checked={repechage} onChange={(v) => { if (!locked) setRepechage(v); }} />
+          <small className="muted">{tr("Quando o número de treinadores não fecha a chave (6, 10, 12…), ninguém passa direto: todos jogam a 1ª rodada, os vencedores entram na chave e os perdedores disputam as vagas que faltam na repescagem (todos contra todos).", "When the number of trainers doesn't fill the bracket (6, 10, 12…), nobody gets a bye: everyone plays round 1, winners enter the bracket and losers fight for the remaining spots in a round-robin repechage.")}{locked ? tr(" Para mudar, reabra as inscrições.", " To change it, reopen sign-ups.") : ""}</small>
+        </div>
+      )}
       {format === "groups" && (
         <div className="tf-block groups-cfg">
           <div className="tf-label"><Ic n="grid" /> {tr("Fase de grupos", "Group stage")}</div>
@@ -189,6 +198,7 @@ export function TournamentPage() {
   const [picking, setPicking] = useState(false);
   const [match, setMatch] = useState<Match | null>(null);
   const [busy, setBusy] = useState(false);
+  const [sharing, setSharing] = useState(false);
   if (error) return <ErrorBox error={error} />;
   if (!data) return <PageLoading />;
   const [t, parts, matches, trainers] = data;
@@ -227,6 +237,7 @@ export function TournamentPage() {
       {t.status === "finished" && t.winner_id && (
         <section className="champion-banner" style={cssVars({ "--c1": `var(--t-${byId[t.winner_id]?.types[0] || "normal"})` })}>
           <div className="cb-glow" />
+          <button className="btn sm cb-share" onClick={() => setSharing(true)}><Ic n="share" /> {tr("Compartilhar", "Share")}</button>
           {podium.map((pid, i) => pid && byId[pid] ? (
             <Link key={i} to={`/trainer/${pid}`} className={`cb-place p${i + 1}`}>
               {i === 0 && <span className="cb-crown"><Ic n="crown" /></span>}
@@ -259,7 +270,9 @@ export function TournamentPage() {
       </section>
 
       {t.status !== "draft" && (t.format === "elimination"
-        ? <Bracket matches={matches} byId={byId} canEdit={isAdmin} onPick={setMatch} />
+        ? matches.some((m) => m.stage === "rep")
+          ? <RepechageView players={players} matches={matches} byId={byId} isAdmin={isAdmin} onPick={setMatch} />
+          : <Bracket matches={matches} byId={byId} canEdit={isAdmin} onPick={setMatch} />
         : t.format === "groups"
           ? <GroupsView t={t} parts={parts} matches={matches} byId={byId} isAdmin={isAdmin} busy={busy} onPick={setMatch}
               onKnockout={(mode) => run(() => generateKnockout(t, parts, matches, mode), tr("Mata-mata gerado!", "Knockout created!"))}
@@ -268,6 +281,8 @@ export function TournamentPage() {
 
       {editing && <Modal title={tr("Editar torneio", "Edit tournament")} onClose={() => setEditing(false)} wide><TournamentForm initial={t} onDone={(s) => { setEditing(false); if (s) { reload(); if (s.status !== "draft") refreshPodium(s.id).then(reload); } }} /></Modal>}
       {picking && <Modal title={tr("Participantes", "Participants")} onClose={() => setPicking(false)} wide><ParticipantPicker t={t} trainers={trainers} current={players} onDone={() => { setPicking(false); reload(); }} /></Modal>}
+      {sharing && <ShareModal title={tr("Compartilhar campeão", "Share champion")} filename={`campeao-${t.name.normalize("NFD").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "torneio"}.png`}
+        render={() => championImage(t, byId, fmtName(t.format))} caption={championCaption(t, byId)} onClose={() => setSharing(false)} />}
       {match && <Modal title={tr("Resultado da partida", "Match result")} onClose={() => setMatch(null)}><ResultForm t={t} m={match} byId={byId} onDone={async (a, b, w) => { setMatch(null); await run(() => setResult(t, matches, match, a, b, w), tr("Resultado salvo!", "Result saved!")); }} /></Modal>}
     </>
   );
@@ -283,11 +298,13 @@ function StartBar({ t, players, busy, onStart }: { t: Tournament; players: strin
     : t.qualifiers > minSize ? tr(`Classificam ${t.qualifiers} por grupo, mas algum grupo teria só ${minSize}. Edite o torneio.`, `${t.qualifiers} qualify per group, but a group would have only ${minSize}. Edit the tournament.`) : "");
   const groupMatches = Array.from({ length: G }, (_, i) => { const n = Math.floor(players.length / G) + (i < players.length % G ? 1 : 0); return (n * (n - 1)) / 2; }).reduce((a, b) => a + b, 0);
   const nMatches = t.format === "elimination" ? Math.max(0, players.length - 1) : groups ? groupMatches : (players.length * (players.length - 1)) / 2;
+  const rep = usesRepechage(t, players.length) ? repechageCounts(players.length) : null;
   return (
     <div className="start-bar">
       <Switch label={groups ? tr("Sortear os grupos", "Random groups") : tr("Sortear a chave", "Random draw")} checked={shuffle} onChange={setShuffle} />
       <small className="muted">{!enough ? tr("Escolha pelo menos 2 treinadores.", "Pick at least 2 trainers.")
         : groupErr ? <span className="warn-text">{groupErr}</span>
+        : rep ? tr(`${players.length} treinadores · com repescagem: ${rep.opening} partidas na 1ª rodada, ${rep.pool} na repescagem disputando ${rep.spots} vaga(s), chave de ${rep.size} · ~${rep.total} partidas`, `${players.length} trainers · with repechage: ${rep.opening} round-1 matches, ${rep.pool} in the repechage for ${rep.spots} spot(s), bracket of ${rep.size} · ~${rep.total} matches`)
         : groups ? tr(`${players.length} treinadores em ${G} grupo(s) · ${nMatches} partidas na fase de grupos · ${G * t.qualifiers} vão ao mata-mata${shuffle ? "" : " · sem sorteio: potes pela ordem de inscrição"}`, `${players.length} trainers in ${G} group(s) · ${nMatches} group matches · ${G * t.qualifiers} reach the knockout${shuffle ? "" : " · no draw: pots by sign-up order"}`)
         : tr(`${players.length} treinadores · ${nMatches} partidas${t.format === "elimination" && players.length >= 4 ? " + disputa de 3º" : ""}`, `${players.length} trainers · ${nMatches} matches${t.format === "elimination" && players.length >= 4 ? " + 3rd place match" : ""}`)}</small>
       <span className="spacer" />
@@ -432,6 +449,64 @@ function League({ t, players, matches, byId, canEdit, onPick }: { t: Tournament;
         })}</div>
         <div className="league-round">{matches.filter((m) => m.round === round).map((m) => <MatchBox key={m.id} m={m} byId={byId} canEdit={canEdit} onPick={onPick} />)}</div>
       </section>
+    </>
+  );
+}
+
+// ================================================================== mata-mata com repescagem
+function RepechageView({ players, matches, byId, isAdmin, onPick }: { players: string[]; matches: Match[]; byId: Record<string, Trainer>; isAdmin: boolean; onPick: (m: Match) => void }) {
+  const plan = useMemo(() => repechagePlan(players, matches), [players, matches]);
+  const opening = matches.filter((m) => m.stage === "rep" && m.group_no === 0).sort((a, b) => a.slot - b.slot);
+  const main = matches.filter((m) => m.stage === "main");
+  const editable = (m: Match) => isAdmin && !phaseLocked(m, matches);
+  const lockedSome = isAdmin && matches.some((m) => m.stage === "rep" && phaseLocked(m, matches));
+  const name = (id: string | null) => (id && byId[id]?.name) || "?";
+
+  return (
+    <>
+      <section className="section">
+        <div className="card-title"><Ic n="sword" /><h2>{tr("1ª rodada", "Round 1")}</h2><span className="spacer" />
+          <small className="muted">{opening.filter((m) => m.winner_id).length}/{opening.length} {tr("partidas", "matches")} · {tr("quem vence vai para a chave, quem perde vai para a repescagem", "winners go to the bracket, losers to the repechage")}</small></div>
+        <div className="league-round">{opening.map((m) => <MatchBox key={m.id} m={m} byId={byId} canEdit={editable(m)} onPick={onPick} />)}</div>
+        {plan.leftover && <p className="muted" style={{ fontSize: ".82rem", marginTop: 10 }}><Ic n="info" /> {tr(`Número ímpar: ${name(plan.leftover)} ficou sem adversário e disputa a repescagem.`, `Odd number: ${name(plan.leftover)} had no opponent and plays the repechage.`)}</p>}
+      </section>
+
+      <section className="section">
+        <div className="card-title"><Ic n="rotate" /><h2>{tr("Repescagem", "Repechage")}</h2><span className="spacer" />
+          <small className="muted">{tr(`${plan.spots} vaga(s) na chave · todos contra todos`, `${plan.spots} bracket spot(s) · round robin`)}</small></div>
+        {!plan.openingDone ? (
+          <div className="card ko-wait"><p className="muted" style={{ margin: 0 }}>{tr("Começa quando a 1ª rodada terminar: os perdedores jogam todos contra todos e os melhores completam a chave.", "Starts when round 1 is over: the losers play each other and the best fill the bracket.")}</p></div>
+        ) : (
+          <div className="group-grid">{plan.levels.map((lv) => {
+            const done = lv.matches.every((m) => m.winner_id);
+            return (
+              <div key={lv.g} className="group-card">
+                <div className="gc-head"><span className="gc-letter">{lv.g === 1 ? "R" : "D"}</span><b>{lv.g === 1 ? tr("Repescagem", "Repechage") : tr(`Desempate${lv.g > 2 ? ` ${lv.g - 1}` : ""}`, `Tiebreak${lv.g > 2 ? ` ${lv.g - 1}` : ""}`)}</b><span className="spacer" />
+                  {done ? <span className="chip green"><Ic n="check" /> {tr("fechado", "done")}</span> : <small className="muted">{lv.matches.filter((m) => m.winner_id).length}/{lv.matches.length}</small>}</div>
+                {lv.g > 1 && <p className="muted" style={{ fontSize: ".8rem", margin: "0 0 8px" }}>{tr(`Empate que a tabela não desfaz: os empatados jogam de novo por ${lv.need} vaga(s).`, `Tie the table can't break: the tied trainers play again for ${lv.need} spot(s).`)}</p>}
+                <table className="gc-table">
+                  <thead><tr><th className="num">#</th><th>{tr("Treinador", "Trainer")}</th><th className="num">{tr("Pts", "Pts")}</th><th className="num">{tr("V", "W")}</th><th className="num">{tr("D", "L")}</th></tr></thead>
+                  <tbody>{lv.table.map((s, i) => (
+                    <tr key={s.id} className={done && plan.qualifiers?.includes(s.id) ? "q" : undefined}>
+                      <td className="num"><b>{i + 1}</b></td><td><TrainerLink t={byId[s.id]} size={26} /></td>
+                      <td className="num"><b className="pts">{s.pts}</b></td><td className="num">{s.wins}</td><td className="num">{s.losses}</td>
+                    </tr>
+                  ))}</tbody>
+                </table>
+                <div className="gc-matches">{lv.matches.map((m) => <MatchBox key={m.id} m={m} byId={byId} canEdit={editable(m)} onPick={onPick} label={<>{tr("Rodada", "Round")} {m.round}</>} />)}</div>
+              </div>
+            );
+          })}</div>
+        )}
+        {lockedSome && <p className="muted" style={{ fontSize: ".82rem", marginTop: 10 }}><Ic n="info" /> {tr("Para mudar um resultado de uma fase anterior, limpe primeiro os resultados da fase seguinte.", "To change a result from an earlier phase, clear the next phase's results first.")}</p>}
+      </section>
+
+      {main.length ? <Bracket matches={main} byId={byId} canEdit={isAdmin} onPick={onPick} /> : (
+        <section className="section"><div className="card ko-wait">
+          <div className="card-title"><Ic n="bracket" /><h2>{tr("Chave", "Bracket")}</h2></div>
+          <p className="muted" style={{ margin: 0 }}>{tr(`Sai quando a repescagem terminar: ${plan.size - plan.spots} vencedores da 1ª rodada + ${plan.spots} da repescagem, chave de ${plan.size}.`, `Created when the repechage ends: ${plan.size - plan.spots} round-1 winners + ${plan.spots} from the repechage, bracket of ${plan.size}.`)}</p>
+        </div></section>
+      )}
     </>
   );
 }
