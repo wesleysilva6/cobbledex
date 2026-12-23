@@ -957,3 +957,5 @@ a.up-item:hover { border-color: var(--line-2); color: var(--text); }
 .dr-step.auto { border-style: dashed; }
 .dr-auto { position: absolute; top: -6px; right: -6px; display: grid; place-items: center; width: 18px; height: 18px; border-radius: 50%; background: var(--panel-2, var(--bg-2)); border: 1px solid var(--line-2); color: var(--gold); font-style: normal; }
 .dr-auto svg { width: 11px; height: 11px; }
+.share-hint { display: flex; align-items: flex-start; gap: 6px; font-size: .8rem; line-height: 1.4; }
+.share-hint svg { flex: none; width: 14px; height: 14px; margin-top: 2px; }

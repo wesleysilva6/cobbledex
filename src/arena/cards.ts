@@ -526,3 +526,71 @@ export async function bolaoImage(rows: PredRow[], byId: ById): Promise<Blob> {
   footer(ctx, today());
   return toBlob(cv);
 }
+
+// ================================================================== legendas
+const MEDAL = ["🥇", "🥈", "🥉"];
+const nm = (byId: ById, id: string | null | undefined) => (id && byId[id]?.name) || "?";
+const tourLink = (tid: string) => link(`/tournament/${tid}`);
+/** "Fulano 2 × 1 Ciclano ✅" / "Fulano × Ciclano ⏳" */
+function matchLine(m: Match, byId: ById, bestOf: number) {
+  if (m.is_bye) return null;
+  const a = nm(byId, m.a_id), b = nm(byId, m.b_id);
+  if (!m.a_id || !m.b_id) return `▫️ ${m.a_id ? a : tr("a definir", "TBD")} × ${m.b_id ? b : tr("a definir", "TBD")}`;
+  if (!m.winner_id) return `⏳ ${a} × ${b}`;
+  const w = nm(byId, m.winner_id);
+  if (m.walkover) return `🏳️ ${a} × ${b} · ${tr(`${w} venceu por W.O.`, `${w} won by walkover`)}`;
+  return bestOf > 1 ? `⚔️ ${a} ${m.a_score} × ${m.b_score} ${b}` : `⚔️ ${a} × ${b} · ${tr(`${w} venceu`, `${w} won`)}`;
+}
+
+export function bracketCaption(o: { tName: string; tid: string; title: string; matches: Match[]; byId: ById; bestOf: number; roundName: (r: number, R: number) => string }) {
+  const R = Math.max(1, ...o.matches.map((m) => m.round));
+  const final = o.matches.find((m) => m.round === R && m.slot === 0);
+  const third = o.matches.find((m) => m.round === R && m.slot === 1);
+  const lines = [`🏆 *${o.tName}* · ${o.title}`];
+  if (final?.winner_id) {
+    const vice = final.winner_id === final.a_id ? final.b_id : final.a_id;
+    lines.push("", `👑 ${tr("Campeão", "Champion")}: ${nm(o.byId, final.winner_id)}`, `🥈 ${tr("Vice", "Runner-up")}: ${nm(o.byId, vice)}`);
+    if (third?.winner_id) lines.push(`🥉 ${tr("3º lugar", "3rd place")}: ${nm(o.byId, third.winner_id)}`);
+  }
+  // fase atual: a primeira rodada com partida sem resultado (ou a final)
+  const cur = Array.from({ length: R }, (_, i) => i + 1).find((r) => o.matches.some((m) => m.round === r && !m.is_bye && !m.winner_id && !(r === R && m.slot === 1)));
+  if (cur) {
+    const ms = o.matches.filter((m) => m.round === cur && !(cur === R && m.slot === 1)).sort((a, b) => a.slot - b.slot);
+    lines.push("", `📍 ${o.roundName(cur, R)}:`, ...ms.map((m) => matchLine(m, o.byId, o.bestOf)).filter(Boolean) as string[]);
+  }
+  lines.push("", tourLink(o.tid));
+  return lines.join("\n");
+}
+
+export function tableCaption(o: { tName: string; tid: string; title: string; groups: { name?: string; rows: Standing[]; q?: number }[]; byId: ById }) {
+  const lines = [`📊 *${o.tName}* · ${o.title}`];
+  for (const g of o.groups) {
+    lines.push("");
+    if (g.name && o.groups.length > 1) lines.push(`*${g.name}*`);
+    g.rows.forEach((s, i) => lines.push(`${MEDAL[i] && o.groups.length === 1 ? MEDAL[i] : `${i + 1}.`} ${nm(o.byId, s.id)} · ${s.pts} pts (${s.wins}V ${s.losses}D)${g.q !== undefined && i < g.q ? " ✅" : ""}`));
+  }
+  if (o.groups.some((g) => g.q)) lines.push("", tr("✅ = classificado", "✅ = qualified"));
+  lines.push("", tourLink(o.tid));
+  return lines.join("\n");
+}
+
+export function roundCaption(o: { tName: string; tid: string; title: string; matches: Match[]; byId: ById; bestOf: number; note?: string }) {
+  const done = o.matches.filter((m) => m.winner_id && !m.is_bye).length, total = o.matches.filter((m) => !m.is_bye).length;
+  return [`⚔️ *${o.tName}* · ${o.title} (${done}/${total})`, ...(o.note ? [o.note] : []), "", ...(o.matches.map((m) => matchLine(m, o.byId, o.bestOf)).filter(Boolean) as string[]), "", tourLink(o.tid)].join("\n");
+}
+
+export function hallCaption(o: { medals: Medals[]; recs: HallRecord[]; byId: ById; champions: { name: string; winner: string }[] }) {
+  const lines = [tr("🏆 *Hall da Fama da Arena*", "🏆 *Arena Hall of Fame*")];
+  if (o.champions.length) lines.push("", tr("👑 Campeões:", "👑 Champions:"), ...o.champions.slice(0, 6).map((c) => `• ${c.name}: ${c.winner}`));
+  if (o.medals.length) lines.push("", tr("🎖️ Quadro de medalhas:", "🎖️ Medal table:"), ...o.medals.slice(0, 5).map((m, i) => `${i + 1}. ${nm(o.byId, m.id)} · ${[m.seasons ? `👑${m.seasons}` : "", `🥇${m.gold}`, `🥈${m.silver}`, `🥉${m.bronze}`].filter(Boolean).join(" ")}`));
+  if (o.recs.length) lines.push("", tr("📜 Recordes:", "📜 Records:"), ...o.recs.map((r) => `${r.emoji} ${r.title}: ${r.ids.map((id) => nm(o.byId, id)).join(", ")} (${r.value})`));
+  lines.push("", link("/hall"));
+  return lines.join("\n");
+}
+
+export function rankingCaption(rows: RankRow[], season?: string) {
+  const top = rows.filter((r) => r.points > 0).slice(0, 10);
+  return [tr(`🏅 *Ranking da Arena*${season ? ` · ${season}` : ""}`, `🏅 *Arena ranking*${season ? ` · ${season}` : ""}`), "",
+    ...top.map((r, i) => `${MEDAL[i] || `${i + 1}.`} ${r.name} · ${r.points} pts${r.titles ? ` · ${r.titles}🏆` : ""} (${r.wins}V ${r.losses}D)`),
+    ...(top[0] ? ["", tr(`👑 ${top[0].name} é o Mestre Pokémon!`, `👑 ${top[0].name} is the Pokémon Master!`)] : []), "", link("/ranking")].join("\n");
+}

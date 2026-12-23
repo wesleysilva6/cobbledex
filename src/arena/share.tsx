@@ -297,6 +297,8 @@ export function ShareModal({ title, filename, render, caption: initialCaption, o
   const canShare = !!file && typeof navigator.canShare === "function" && navigator.canShare({ files: [file] });
   const share = async () => {
     if (!file) return;
+    // WhatsApp e Instagram costumam descartar o texto que vai junto com a imagem: a legenda fica copiada para colar.
+    if (caption) navigator.clipboard?.writeText(caption).then(() => toast(tr("Legenda copiada! Cole na mensagem junto da imagem.", "Caption copied! Paste it in the message with the image.")), () => {});
     try {
       await navigator.share({ files: [file], title, ...(initialCaption !== undefined && caption ? { text: caption } : {}) });
     } catch (x) {
@@ -315,7 +317,7 @@ export function ShareModal({ title, filename, render, caption: initialCaption, o
   const canCopyImg = !!file && typeof ClipboardItem !== "undefined" && !!navigator.clipboard?.write;
   const copyImg = async () => {
     if (!file) return;
-    try { await navigator.clipboard.write([new ClipboardItem({ "image/png": file })]); toast(tr("Imagem copiada! É só colar no Discord ou WhatsApp.", "Image copied! Paste it into Discord or WhatsApp.")); }
+    try { await navigator.clipboard.write([new ClipboardItem({ "image/png": file })]); toast(caption ? tr("Imagem copiada! Cole no Discord ou WhatsApp e depois use \"Copiar legenda\".", "Image copied! Paste it into Discord or WhatsApp, then use \"Copy caption\".") : tr("Imagem copiada! É só colar no Discord ou WhatsApp.", "Image copied! Paste it into Discord or WhatsApp.")); }
     catch (x) { setErr((x as Error).message); }
   };
 
@@ -328,6 +330,7 @@ export function ShareModal({ title, filename, render, caption: initialCaption, o
             <textarea className="input" rows={7} value={caption} onChange={(e) => setCaption(e.target.value)} />
           </label>
         )}
+        {initialCaption !== undefined && <small className="muted share-hint"><Ic n="info" /> {tr("No WhatsApp a legenda nem sempre vai junto da imagem. Ao tocar em Compartilhar ela já fica copiada: é só colar na mensagem.", "WhatsApp doesn't always keep the caption with the image. Tapping Share copies it for you: just paste it in the message.")}</small>}
         {err && <div className="form-err"><Ic n="warn" /> {err}</div>}
         <div className="form-actions">
           {initialCaption !== undefined && <button type="button" className="btn ghost" onClick={copy} disabled={!caption}><Ic n="copy" /> {tr("Copiar legenda", "Copy caption")}</button>}

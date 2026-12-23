@@ -17,7 +17,7 @@ import {
 import { WhoAmI, useMe } from "./me";
 import { Avatar, ElementChips, Modal, TypePicker, ConfirmBtn, TrainerLink, TeamStrip } from "./parts";
 import { ShareModal, ShareBtn, championImage, championCaption, slug } from "./share";
-import { matchImage, matchCaption, bracketImage, tableImage, matchListImage } from "./cards";
+import { matchImage, matchCaption, bracketImage, tableImage, matchListImage, bracketCaption, tableCaption, roundCaption } from "./cards";
 
 const FORMAT: Record<string, [string, string, string]> = {
   elimination: ["Mata-mata", "Single elimination", "bracket"],
@@ -592,7 +592,8 @@ function Bracket({ matches, byId, canEdit, onPick, title, shareTitle }: { matche
     <section className="section">
       <div className="card-title"><Ic n="bracket" /><h2>{title || tr("Chaveamento", "Bracket")}</h2><span className="spacer" />{canEdit && <small className="muted hide-sm">{tr("Clique numa partida para lançar o resultado.", "Click a match to record the result.")}</small>}
         {c && <ShareBtn className="btn ghost sm" title={tr("Compartilhar chave", "Share bracket")} filename={`chave-${slug(c.t.name)}.png`}
-          render={() => bracketImage({ tName: c.t.name, matches, byId, title: shareTitle || tr("Chaveamento", "Bracket"), roundName, bestOf: c.t.best_of })} caption={`🏆 ${c.t.name}\n${location.origin}/tournament/${c.t.id}`} />}</div>
+          render={() => bracketImage({ tName: c.t.name, matches, byId, title: shareTitle || tr("Chaveamento", "Bracket"), roundName, bestOf: c.t.best_of })}
+          caption={() => bracketCaption({ tName: c.t.name, tid: c.t.id, title: shareTitle || tr("Chaveamento", "Bracket"), matches, byId, bestOf: c.t.best_of, roundName })} />}</div>
       <div className="bracket-wrap"><div className="bracket" style={cssVars({ "--rounds": R })}>
         {rounds.map((ms, i) => (
           <div key={i} className="b-round">
@@ -616,7 +617,7 @@ function League({ t, players, matches, byId, canEdit, onPick }: { t: Tournament;
       <section className="section">
         <div className="card-title"><Ic n="list" /><h2>{tr("Classificação", "Standings")}</h2><span className="spacer" />
           <ShareBtn className="btn ghost sm" title={tr("Compartilhar classificação", "Share standings")} filename={`classificacao-${slug(t.name)}.png`}
-            render={() => tableImage({ kicker: t.name, title: tr("Classificação", "Standings"), groups: [{ rows: table }], byId, showDiff: t.best_of > 1 })} caption={`📊 ${t.name} · ${tr("classificação", "standings")}\n${location.origin}/tournament/${t.id}`} /></div>
+            render={() => tableImage({ kicker: t.name, title: tr("Classificação", "Standings"), groups: [{ rows: table }], byId, showDiff: t.best_of > 1 })} caption={() => tableCaption({ tName: t.name, tid: t.id, title: tr("Classificação", "Standings"), groups: [{ rows: table }], byId })} /></div>
         <div className="table-wrap"><table className="rank-table">
           <thead><tr><th className="num">#</th><th>{tr("Treinador", "Trainer")}</th><th className="num">{tr("Pts", "Pts")}</th><th className="num">{tr("J", "P")}</th><th className="num">{tr("V", "W")}</th><th className="num">{tr("D", "L")}</th>{t.best_of > 1 && <th className="num">{tr("Saldo", "Diff")}</th>}</tr></thead>
           <tbody>{table.map((s, i) => (
@@ -631,7 +632,8 @@ function League({ t, players, matches, byId, canEdit, onPick }: { t: Tournament;
       <section className="section">
         <div className="card-title"><Ic n="sword" /><h2>{tr("Rodadas", "Rounds")}</h2><span className="spacer" />{canEdit && <small className="muted hide-sm">{tr("Clique numa partida para lançar o resultado.", "Click a match to record the result.")}</small>}
           <ShareBtn className="btn ghost sm" title={tr("Compartilhar rodada", "Share round")} filename={`rodada-${round}-${slug(t.name)}.png`}
-            render={() => matchListImage({ kicker: t.name, title: `${tr("Rodada", "Round")} ${round}`, matches: matches.filter((m) => m.round === round), byId, bestOf: t.best_of })} /></div>
+            render={() => matchListImage({ kicker: t.name, title: `${tr("Rodada", "Round")} ${round}`, matches: matches.filter((m) => m.round === round), byId, bestOf: t.best_of })}
+            caption={() => roundCaption({ tName: t.name, tid: t.id, title: `${tr("Rodada", "Round")} ${round}`, matches: matches.filter((m) => m.round === round), byId, bestOf: t.best_of })} /></div>
         <div className="seg wrap" style={{ marginBottom: 12 }}>{rounds.map((r) => {
           const ms = matches.filter((m) => m.round === r);
           return <button key={r} className={r === round ? "on" : ""} onClick={() => setRound(r)}>{tr("Rodada", "Round")} {r} {ms.every((m) => m.winner_id) && <Ic n="check" />}</button>;
@@ -658,7 +660,8 @@ function RepechageView({ players, matches, byId, isAdmin, onPick }: { players: s
         <div className="card-title"><Ic n="sword" /><h2>{tr("1ª rodada", "Round 1")}</h2><span className="spacer" />
           <small className="muted">{opening.filter((m) => m.winner_id).length}/{opening.length} {tr("partidas", "matches")} · {tr("quem vence vai para a chave, quem perde vai para a repescagem", "winners go to the bracket, losers to the repechage")}</small>
           {c && <ShareBtn className="btn ghost sm" label="" title={tr("Compartilhar 1ª rodada", "Share round 1")} filename={`1a-rodada-${slug(c.t.name)}.png`}
-            render={() => matchListImage({ kicker: c.t.name, title: tr("1ª rodada", "Round 1"), matches: opening, byId, bestOf: c.t.best_of })} />}</div>
+            render={() => matchListImage({ kicker: c.t.name, title: tr("1ª rodada", "Round 1"), matches: opening, byId, bestOf: c.t.best_of })}
+            caption={() => roundCaption({ tName: c.t.name, tid: c.t.id, title: tr("1ª rodada", "Round 1"), matches: opening, byId, bestOf: c.t.best_of, note: tr("Quem vence vai para a chave, quem perde vai para a repescagem.", "Winners go to the bracket, losers to the repechage.") })} />}</div>
         <div className="league-round">{opening.map((m) => <MatchBox key={m.id} m={m} byId={byId} canEdit={editable(m)} onPick={onPick} />)}</div>
         {plan.leftover && <p className="muted" style={{ fontSize: ".82rem", marginTop: 10 }}><Ic n="info" /> {tr(`Número ímpar: ${name(plan.leftover)} ficou sem adversário e disputa a repescagem.`, `Odd number: ${name(plan.leftover)} had no opponent and plays the repechage.`)}</p>}
       </section>
@@ -667,7 +670,8 @@ function RepechageView({ players, matches, byId, isAdmin, onPick }: { players: s
         <div className="card-title"><Ic n="rotate" /><h2>{tr("Repescagem", "Repechage")}</h2><span className="spacer" />
           <small className="muted">{tr(`${plan.spots} vaga(s) na chave · todos contra todos`, `${plan.spots} bracket spot(s) · round robin`)}</small>
           {c && plan.openingDone && plan.levels.length > 0 && <ShareBtn className="btn ghost sm" label="" title={tr("Compartilhar repescagem", "Share repechage")} filename={`repescagem-${slug(c.t.name)}.png`}
-            render={() => tableImage({ kicker: c.t.name, title: tr("Repescagem", "Repechage"), groups: plan.levels.map((lv) => ({ name: lv.g === 1 ? tr("Repescagem", "Repechage") : tr("Desempate", "Tiebreak"), rows: lv.table, q: lv.matches.every((m) => m.winner_id) ? lv.table.filter((s) => plan.qualifiers?.includes(s.id)).length : undefined })), byId, showDiff: c.t.best_of > 1 })} />}</div>
+            render={() => tableImage({ kicker: c.t.name, title: tr("Repescagem", "Repechage"), groups: plan.levels.map((lv) => ({ name: lv.g === 1 ? tr("Repescagem", "Repechage") : tr("Desempate", "Tiebreak"), rows: lv.table, q: lv.matches.every((m) => m.winner_id) ? lv.table.filter((s) => plan.qualifiers?.includes(s.id)).length : undefined })), byId, showDiff: c.t.best_of > 1 })}
+            caption={() => tableCaption({ tName: c.t.name, tid: c.t.id, title: tr(`Repescagem · ${plan.spots} vaga(s) na chave`, `Repechage · ${plan.spots} bracket spot(s)`), groups: plan.levels.map((lv) => ({ name: lv.g === 1 ? tr("Repescagem", "Repechage") : tr("Desempate", "Tiebreak"), rows: lv.table, q: lv.matches.every((m) => m.winner_id) ? lv.table.filter((s) => plan.qualifiers?.includes(s.id)).length : undefined })), byId })} />}</div>
         {!plan.openingDone ? (
           <div className="card ko-wait"><p className="muted" style={{ margin: 0 }}>{tr("Começa quando a 1ª rodada terminar: os perdedores jogam todos contra todos e os melhores completam a chave.", "Starts when round 1 is over: the losers play each other and the best fill the bracket.")}</p></div>
         ) : (
@@ -727,7 +731,7 @@ function GroupsView({ t, parts, matches, byId, isAdmin, busy, onPick, onKnockout
           <small className="muted">{gm.filter((m) => m.winner_id).length}/{gm.length} {tr("partidas", "matches")} · {tr(`classificam ${t.qualifiers} por grupo`, `top ${t.qualifiers} per group qualify`)}</small>
           <ShareBtn className="btn ghost sm" label="" title={tr("Compartilhar grupos", "Share groups")} filename={`grupos-${slug(t.name)}.png`}
             render={() => tableImage({ kicker: t.name, title: tr("Fase de grupos", "Group stage"), groups: tables.map(({ g, table }) => ({ name: `${tr("Grupo", "Group")} ${groupLetter(g)}`, rows: table, q: t.qualifiers })), byId, showDiff: t.best_of > 1 })}
-            caption={`📊 ${t.name} · ${tr("fase de grupos", "group stage")}\n${location.origin}/tournament/${t.id}`} /></div>
+            caption={() => tableCaption({ tName: t.name, tid: t.id, title: tr(`Fase de grupos · classificam ${t.qualifiers} por grupo`, `Group stage · top ${t.qualifiers} per group qualify`), groups: tables.map(({ g, table }) => ({ name: `${tr("Grupo", "Group")} ${groupLetter(g)}`, rows: table, q: t.qualifiers })), byId })} /></div>
         <div className="group-grid">{tables.map(({ g, table }) => {
           const ms = gm.filter((m) => m.group_no === g);
           const done = ms.every((m) => m.winner_id);

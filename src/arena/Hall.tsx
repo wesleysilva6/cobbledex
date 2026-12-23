@@ -11,7 +11,7 @@ import {
 } from "./api";
 import { Avatar, TrainerLink } from "./parts";
 import { ShareBtn, slug } from "./share";
-import { hallImage, recordImage, recordCaption, type HallRecord } from "./cards";
+import { hallImage, recordImage, recordCaption, hallCaption, type HallRecord } from "./cards";
 
 const fmtDate = (iso: string | null) => (iso ? new Date(iso.length === 10 ? iso + "T12:00" : iso).toLocaleDateString(locale, { day: "2-digit", month: "short", year: "numeric" }) : "");
 
@@ -64,7 +64,7 @@ export default function Hall() {
       <PageHead title={tr("Hall da Fama", "Hall of Fame")} eyebrow="Arena" lead={tr("Os campeões, as medalhas e os recordes de toda a história da Arena.", "The champions, medals and records of the Arena's whole history.")}
         right={!empty && <div className="tour-admin"><ShareBtn title={tr("Compartilhar Hall da Fama", "Share Hall of Fame")} filename="hall-da-fama.png"
           render={() => hallImage({ medals, recs, byId, champions: finished.length })}
-          caption={[tr("🏆 Hall da Fama da Arena", "🏆 Arena Hall of Fame"), ...recs.slice(0, 4).map((r) => `${r.emoji} ${r.title}: ${r.ids.map((id) => byId[id]?.name).filter(Boolean).join(", ")} (${r.value})`), "", `${location.origin}/hall`].join("\n")} /></div>} />
+          caption={() => hallCaption({ medals, recs, byId, champions: finished.map((t) => ({ name: t.name, winner: byId[t.winner_id!]?.name || "?" })) })} /></div>} />
       {empty && <EmptyBox icon="crown">{tr("Ainda não tem história para contar. O primeiro torneio encerrado já entra aqui.", "No history yet. The first finished tournament shows up here.")}</EmptyBox>}
 
       {(champs.length > 0 || (cur && curTop && curTop.points > 0)) && <section className="section">

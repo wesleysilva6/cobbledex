@@ -11,6 +11,7 @@ import {
 } from "./api";
 import { Avatar, ElementChips, Modal, ConfirmBtn } from "./parts";
 import { ShareModal, rankingImage } from "./share";
+import { rankingCaption } from "./cards";
 
 const fmtDate = (d: string) => new Date(d + "T12:00").toLocaleDateString(locale, { day: "2-digit", month: "short", year: "numeric" });
 
@@ -63,7 +64,7 @@ export default function Ranking() {
           {rows.length > 0 && <button className="btn" onClick={() => setSharing(true)}><Ic n="share" /> {tr("Compartilhar ranking", "Share ranking")}</button>}
           {isAdmin && <button className="btn" onClick={() => setCreating(true)}><Ic n="plus" /> {tr("Nova temporada", "New season")}</button>}
         </div> : undefined} />
-      {sharing && <ShareModal title={tr("Compartilhar ranking", "Share ranking")} filename="cobbledex-ranking.png" render={() => rankingImage(rows)} onClose={() => setSharing(false)} />}
+      {sharing && <ShareModal title={tr("Compartilhar ranking", "Share ranking")} filename="cobbledex-ranking.png" render={() => rankingImage(rows)} caption={rankingCaption(rows, season?.name)} onClose={() => setSharing(false)} />}
 
       <div className="seg wrap season-seg">
         {seasons!.map((s) => <button key={s.id} className={scope === s.id ? "on" : ""} onClick={() => pick(s.id)}>{!s.ends_on && <span className="live-dot" />}{s.name}</button>)}
