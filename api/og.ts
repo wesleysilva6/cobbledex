@@ -94,7 +94,7 @@ async function trainerCard(id: string) {
 }
 
 async function rankingCard() {
-  const rows = sortRanking(await sb<RankRow[]>("rpc/ranking_for", { p_season: null })).slice(0, 5);
+  const rows = sortRanking(await sb<RankRow[]>("rpc/ranking_for", { p_season: null })).slice(0, 4);
   const lines = await Promise.all(rows.map(async (r, i) => h("div", { alignItems: "center", gap: 20, padding: "8px 18px", borderRadius: 18, background: i === 0 ? "#f7c54818" : "#151c2999", border: `2px solid ${i === 0 ? "#f7c54866" : "#273149"}` },
     h("div", { width: 56, fontSize: 36, fontWeight: 800, color: i === 0 ? GOLD : MUTED }, `${i + 1}º`),
     await avatar(r, 64),
