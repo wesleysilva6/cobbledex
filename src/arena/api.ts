@@ -1,6 +1,7 @@
 // Arena: cliente Supabase, tipos e regras dos torneios (chaveamento, pontos corridos, avanço de vencedores).
 import { createClient, type Session } from "@supabase/supabase-js";
 import { createContext, useContext, useEffect, useState } from "react";
+import { tr } from "../lib/i18n";
 
 const URL = import.meta.env.VITE_SUPABASE_URL as string;
 const KEY = import.meta.env.VITE_SUPABASE_ANON_KEY as string;
@@ -330,6 +331,51 @@ export async function syncRepechage(tid: string) {
   if (cur.length === slots.length && cur.every((x, i) => x === slots[i])) return; // a chave já está certa
   await delMain();
   await q(supabase.from("matches").insert(bracketFromSlots(tid, slots, "main")).select());
+}
+
+// ------------------------------------------------------------------ editar chaveamento (admin)
+/** Fase cujos confrontos o admin pode trocar: a 1ª rodada com repescagem, ou a 1ª rodada da chave (main/ko). `locked` se já tem resultado. */
+export type BracketEdit = { stage: Stage; slots: (string | null)[]; pool: string[]; allowBye: boolean; locked: boolean };
+export function bracketEdit(t: Pick<Tournament, "format">, players: string[], matches: Match[]): BracketEdit | null {
+  if (t.format === "league") return null;
+  const played = (ms: Match[]) => ms.some((m) => m.winner_id && !m.is_bye);
+  const bySlot = (a: Match, b: Match) => a.slot - b.slot;
+  const stage: Stage = t.format === "groups" ? "ko" : "main";
+  const bracket = matches.filter((m) => m.stage === stage);
+  if (bracket.length) {
+    const slots = bracket.filter((m) => m.round === 1).sort(bySlot).flatMap((m) => [m.a_id, m.b_id]);
+    return { stage, slots, pool: slots.filter((x): x is string => !!x), allowBye: true, locked: played(bracket) };
+  }
+  const opening = matches.filter((m) => m.stage === "rep" && m.group_no === 0).sort(bySlot);
+  if (opening.length) return { stage: "rep", slots: opening.flatMap((m) => [m.a_id, m.b_id]), pool: players, allowBye: false, locked: played(opening) };
+  return null;
+}
+
+/** Problema nos confrontos escolhidos (ou null se estão ok). */
+export function bracketEditError(e: BracketEdit, slots: (string | null)[]): string | null {
+  const used = slots.filter((x): x is string => !!x);
+  if (new Set(used).size !== used.length) return tr("Tem treinador em mais de uma partida.", "A trainer is in more than one match.");
+  if (!e.allowBye && used.length !== slots.length) return tr("Preencha os dois lados de todas as partidas.", "Fill both sides of every match.");
+  for (let i = 0; i < slots.length; i += 2) if (!slots[i] && !slots[i + 1]) return tr(`A partida ${i / 2 + 1} está vazia.`, `Match ${i / 2 + 1} is empty.`);
+  const missing = e.pool.filter((p) => !used.includes(p)).length;
+  if (e.allowBye && missing) return tr(`Falta colocar ${missing} treinador(es) na chave.`, `${missing} trainer(s) still need a spot.`);
+  return null;
+}
+
+/** Grava os novos confrontos e refaz a chave daquela fase (as folgas avançam como no sorteio). */
+export async function saveBracket(t: Tournament, e: BracketEdit, slots: (string | null)[]) {
+  const err = bracketEditError(e, slots);
+  if (err) throw new Error(err);
+  const fresh = await listMatches(t.id);
+  if (fresh.some((m) => m.stage === e.stage && m.winner_id && !m.is_bye)) throw new Error(tr("Essa fase já tem resultado lançado; limpe os resultados antes de editar a chave.", "This phase already has results; clear them before editing the bracket."));
+  if (e.stage === "rep") {
+    await q(supabase.from("matches").delete().eq("tournament_id", t.id).in("stage", ["rep", "main"]).select());
+    await q(supabase.from("matches").insert(buildOpening(t.id, slots as string[])).select());
+  } else {
+    await q(supabase.from("matches").delete().eq("tournament_id", t.id).eq("stage", e.stage).select());
+    await q(supabase.from("matches").insert(bracketFromSlots(t.id, slots, e.stage)).select());
+  }
+  await refreshPodium(t.id);
 }
 
 /** Fase da partida, para travar a edição de uma fase quando a seguinte já tem resultado. */

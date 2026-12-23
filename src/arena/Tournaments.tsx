@@ -9,8 +9,8 @@ import {
   supabase, q, useAuth, listTournaments, getTournament, listParticipants, listMatches, listTrainers, allParticipations,
   startTournament, resetTournament, setResult, standings, refreshPodium, DEFAULT_POINTS,
   groupTables, groupLetter, knockoutSlots, generateKnockout, clearKnockout,
-  usesRepechage, repechageCounts, repechagePlan, phaseLocked,
-  type Tournament, type Trainer, type Match, type Prize, type Points, type Participant,
+  usesRepechage, repechageCounts, repechagePlan, phaseLocked, bracketEdit, bracketEditError, saveBracket,
+  type BracketEdit, type Tournament, type Trainer, type Match, type Prize, type Points, type Participant,
 } from "./api";
 import { Avatar, ElementChips, Modal, TypePicker, ConfirmBtn, TrainerLink } from "./parts";
 import { ShareModal, championImage, championCaption } from "./share";
@@ -199,6 +199,7 @@ export function TournamentPage() {
   const [match, setMatch] = useState<Match | null>(null);
   const [busy, setBusy] = useState(false);
   const [sharing, setSharing] = useState(false);
+  const [editingBracket, setEditingBracket] = useState(false);
   if (error) return <ErrorBox error={error} />;
   if (!data) return <PageLoading />;
   const [t, parts, matches, trainers] = data;
@@ -211,6 +212,7 @@ export function TournamentPage() {
   const podium = [t.winner_id, t.runner_up_id, t.third_id];
   const prizeFor = (place: number) => t.prizes.find((p) => p.place === place)?.prize;
   const decided = matches.filter((m) => m.winner_id && !m.is_bye).length, totalM = matches.filter((m) => !m.is_bye).length;
+  const bEdit = t.status !== "draft" ? bracketEdit(t, players, matches) : null;
 
   return (
     <>
@@ -229,6 +231,8 @@ export function TournamentPage() {
       </div>
       {isAdmin && <div className="tour-admin">
         <button className="btn sm" onClick={() => setEditing(true)}><Ic n="edit" /> {tr("Editar", "Edit")}</button>
+        {bEdit && <button className="btn sm" disabled={bEdit.locked} onClick={() => setEditingBracket(true)}
+          title={bEdit.locked ? tr("Essa fase já tem resultado. Limpe os resultados dela para editar os confrontos.", "This phase already has results. Clear them to edit the matchups.") : undefined}><Ic n="bracket" /> {tr("Editar chaveamento", "Edit bracket")}</button>}
         {t.status !== "draft" && <ConfirmBtn msg={tr("Voltar para inscrições? TODAS as partidas e resultados deste torneio serão apagados.", "Back to sign-ups? ALL matches and results of this tournament will be deleted.")} onConfirm={() => run(() => resetTournament(t))}><Ic n="rotate" /> {tr("Reabrir inscrições", "Reopen sign-ups")}</ConfirmBtn>}
         <ConfirmBtn msg={tr(`Apagar o torneio "${t.name}"?`, `Delete tournament "${t.name}"?`)} onConfirm={async () => { await q(supabase.from("tournaments").delete().eq("id", t.id).select()); nav("/tournaments"); }}><Ic n="trash" /> {tr("Apagar", "Delete")}</ConfirmBtn>
       </div>}
@@ -281,6 +285,10 @@ export function TournamentPage() {
 
       {editing && <Modal title={tr("Editar torneio", "Edit tournament")} onClose={() => setEditing(false)} wide><TournamentForm initial={t} onDone={(s) => { setEditing(false); if (s) { reload(); if (s.status !== "draft") refreshPodium(s.id).then(reload); } }} /></Modal>}
       {picking && <Modal title={tr("Participantes", "Participants")} onClose={() => setPicking(false)} wide><ParticipantPicker t={t} trainers={trainers} current={players} onDone={() => { setPicking(false); reload(); }} /></Modal>}
+      {editingBracket && bEdit && <Modal title={tr("Editar chaveamento", "Edit bracket")} onClose={() => setEditingBracket(false)} wide>
+        <BracketEditor e={bEdit} byId={byId} onCancel={() => setEditingBracket(false)}
+          onSave={async (slots) => { await saveBracket(t, bEdit, slots); setEditingBracket(false); toast(tr("Chaveamento salvo!", "Bracket saved!")); reload(); }} />
+      </Modal>}
       {sharing && <ShareModal title={tr("Compartilhar campeão", "Share champion")} filename={`campeao-${t.name.normalize("NFD").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "torneio"}.png`}
         render={() => championImage(t, byId, fmtName(t.format))} caption={championCaption(t, byId)} onClose={() => setSharing(false)} />}
       {match && <Modal title={tr("Resultado da partida", "Match result")} onClose={() => setMatch(null)}><ResultForm t={t} m={match} byId={byId} onDone={async (a, b, w) => { setMatch(null); await run(() => setResult(t, matches, match, a, b, w), tr("Resultado salvo!", "Result saved!")); }} /></Modal>}
@@ -371,6 +379,46 @@ function ResultForm({ t, m, byId, onDone }: { t: Tournament; m: Match; byId: Rec
         {m.winner_id && <button className="btn ghost danger" onClick={() => onDone(0, 0, null)}><Ic n="rotate" /> {tr("Limpar resultado", "Clear result")}</button>}
         <span className="spacer" />
         <button className="btn primary" disabled={!w} onClick={() => onDone(a, b, w)}><Ic n="check" /> {tr("Salvar resultado", "Save result")}</button>
+      </div>
+    </div>
+  );
+}
+
+// ================================================================== editar chaveamento
+function BracketEditor({ e, byId, onSave, onCancel }: { e: BracketEdit; byId: Record<string, Trainer>; onSave: (slots: (string | null)[]) => Promise<void>; onCancel: () => void }) {
+  const [slots, setSlots] = useState<(string | null)[]>(e.slots);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState("");
+  const problem = bracketEditError(e, slots);
+  const used = slots.filter(Boolean);
+  const out = e.pool.filter((p) => !used.includes(p));
+  const empty = e.allowBye ? tr("— folga —", "— bye —") : tr("— escolha —", "— pick —");
+  const opts = [{ value: "", label: empty }, ...e.pool.map((p) => ({ value: p, label: byId[p]?.name || "?" }))];
+  const set = (i: number, v: string) => setSlots(slots.map((x, j) => (j === i ? v || null : x)));
+  const save = async () => {
+    setBusy(true); setErr("");
+    try { await onSave(slots); } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
+  };
+  return (
+    <div className="arena-form">
+      <p className="muted" style={{ margin: 0 }}>{e.stage === "rep"
+        ? tr("Escolha quem joga contra quem na 1ª rodada. Quem vence vai para a chave, quem perde vai para a repescagem.", "Choose who plays whom in round 1. Winners go to the bracket, losers to the repechage.")
+        : tr("Escolha quem joga contra quem na 1ª rodada da chave. Lado vazio é folga: o treinador avança direto.", "Choose who plays whom in the bracket's first round. An empty side is a bye: the trainer advances.")}</p>
+      <div className="bracket-edit">{Array.from({ length: slots.length / 2 }, (_, k) => (
+        <div key={k} className="be-row">
+          <small className="muted">{tr("Partida", "Match")} {k + 1}</small>
+          <Select value={slots[k * 2] || ""} onChange={(v) => set(k * 2, v)} options={opts} ariaLabel={`${tr("Partida", "Match")} ${k + 1} A`} />
+          <span className="vs">×</span>
+          <Select value={slots[k * 2 + 1] || ""} onChange={(v) => set(k * 2 + 1, v)} options={opts} ariaLabel={`${tr("Partida", "Match")} ${k + 1} B`} />
+        </div>
+      ))}</div>
+      {!e.allowBye && out.length > 0 && !problem && <p className="muted" style={{ margin: 0, fontSize: ".85rem" }}><Ic n="info" /> {tr(`${out.map((p) => byId[p]?.name).join(", ")} fica sem adversário e vai direto para a repescagem.`, `${out.map((p) => byId[p]?.name).join(", ")} has no opponent and goes to the repechage.`)}</p>}
+      {(problem || err) && <div className="form-err"><Ic n="warn" /> {err || problem}</div>}
+      <div className="form-actions">
+        <button type="button" className="btn ghost" onClick={() => setSlots(e.slots)}><Ic n="rotate" /> {tr("Desfazer mudanças", "Reset")}</button>
+        <span className="spacer" />
+        <button type="button" className="btn ghost" onClick={onCancel}>{tr("Cancelar", "Cancel")}</button>
+        <button type="button" className="btn primary" disabled={busy || !!problem} onClick={save}><Ic n="check" /> {busy ? tr("Salvando…", "Saving…") : tr("Salvar chave", "Save bracket")}</button>
       </div>
     </div>
   );
