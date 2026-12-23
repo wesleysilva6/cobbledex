@@ -2,7 +2,7 @@
 import { ImageResponse } from "@vercel/og";
 import { sb, sortRanking, uuid, monName, TYPE_PT, TYPE_COLOR, FORMAT_PT, STATUS_PT, type Trainer, type Tournament, type RankRow, type Match } from "./_lib";
 
-export const config = { runtime: "edge" };
+// Runtime Node (o pacote do @vercel/og passa do limite de 1 MB das funções de borda no plano Hobby).
 
 // elementos no formato que o satori entende (sem JSX, para não depender de configuração de build)
 type Node = { type: string; props: Record<string, unknown> } | string | number | null | undefined | false;
@@ -127,7 +127,7 @@ async function teamCard(ids: string[], origin: string) {
   return frame("#ff5a4e", "Montador de time", h("div", { flexDirection: "column", gap: 30 }, h("div", { fontSize: 56, fontWeight: 800 }, "Meu time"), h("div", { gap: 14 }, cards)), "#3fd0b2");
 }
 
-export default async function handler(req: Request) {
+export async function GET(req: Request) {
   const url = new URL(req.url);
   const p = url.searchParams;
   let el = null;
