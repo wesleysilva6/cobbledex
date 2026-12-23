@@ -1,9 +1,9 @@
 // Prévias de link (WhatsApp, Discord, Telegram…): os robôs não rodam o React, então para eles a página
 // já sai com título, descrição e imagem do torneio/treinador. Para gente de verdade nada muda.
 import { next } from "@vercel/functions";
-import { sb, sortRanking, esc, uuid, monName, medalLeaders, bolaoLeaders, usageTop, draftLineup, TYPE_PT, FORMAT_PT, STATUS_PT, type Trainer, type Tournament, type RankRow, type DraftRow } from "./api/_lib.js";
+import { sb, sortRanking, esc, uuid, monName, medalLeaders, bolaoLeaders, usageTop, draftLineup, currentChallenge, TYPE_PT, FORMAT_PT, STATUS_PT, type Trainer, type Tournament, type RankRow, type DraftRow } from "./api/_lib.js";
 
-export const config = { matcher: ["/tournament/:path*", "/trainer/:path*", "/ranking", "/versus", "/team", "/hall", "/draft/:path*", "/stats", "/bolao"] };
+export const config = { matcher: ["/tournament/:path*", "/trainer/:path*", "/ranking", "/versus", "/team", "/hall", "/draft/:path*", "/stats", "/bolao", "/wheel", "/challenges", "/trainers"] };
 
 const BOT = /bot|crawl|spider|slurp|facebookexternalhit|facebookcatalog|whatsapp|telegram|discord|twitter|slack|linkedin|embedly|preview|skype|vkshare|pinterest|redditbot|applebot|google-inspectiontool|mastodon|signal/i;
 type Meta = { title: string; desc: string; image: string };
@@ -70,6 +70,20 @@ async function metaFor(url: URL): Promise<Meta | null> {
     const top = (await bolaoLeaders()).slice(0, 3);
     const names = top.length ? Object.fromEntries((await sb<Trainer[]>(`trainers?id=in.(${top.map((r) => r.id).join(",")})&select=id,name`)).map((x) => [x.id, x.name])) : {};
     return { title: "Bolão — quem acerta mais?", desc: top.length ? top.map((r, i) => `${["🥇", "🥈", "🥉"][i]} ${names[r.id] ?? "?"} (${r.hits}/${r.total})`).join(" · ") : "Palpite em quem vence cada partida dos torneios.", image: og("t=bolao") };
+  }
+  if (kind === "wheel") {
+    const live = url.searchParams.get("live") === "1";
+    return live
+      ? { title: "🔴 Roleta ao vivo — CobbleDex", desc: "Entra pra ver a roda girar junto com a turma: todo mundo vê o mesmo sorteio na hora.", image: og("t=wheel&live=1") }
+      : { title: "Roleta — CobbleDex", desc: "Sorteie Pokémon, itens, elementos, naturezas, treinadores ou uma lista sua.", image: og("t=wheel") };
+  }
+  if (kind === "challenges") {
+    const c = await currentChallenge();
+    return { title: c ? `🎯 Desafio da semana: ${c.title}` : "Desafios — CobbleDex Arena", desc: c ? `${c.description ?? ""} · +${c.points} pts no ranking`.replace(/^ · /, "") : "Uma regra diferente por semana, valendo pontos no ranking.", image: og("t=challenges") };
+  }
+  if (kind === "trainers" && !raw) {
+    const ts = await sb<Trainer[]>("trainers?active=eq.true&select=id,name,types&order=name");
+    return { title: `Os ${ts.length} treinadores da Arena`, desc: ts.map((t) => `${t.name} (${t.types.map((x) => TYPE_PT[x] ?? x).join("/")})`).join(" · ").slice(0, 280), image: og("t=trainers") };
   }
   return null;
 }

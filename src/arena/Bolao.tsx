@@ -9,7 +9,7 @@ import { useLive, bolaoMatches, listPredictions, listTrainers, predict, predicti
 import { Avatar, TrainerLink } from "./parts";
 import { WhoAmI, useMe } from "./me";
 import { ShareBtn } from "./share";
-import { bolaoImage } from "./cards";
+import { bolaoImage, bolaoOpenImage, bolaoOpenCaption, type OpenMatch } from "./cards";
 
 const isOpen = (m: Match) => !m.winner_id && (!m.scheduled_at || new Date(m.scheduled_at) > new Date());
 
@@ -31,6 +31,7 @@ export default function Bolao() {
   const decided = matches.filter((m) => m.winner_id && preds.some((p) => p.match_id === m.id)).sort((a, b) => (b.played_at || "").localeCompare(a.played_at || "")).slice(0, 12);
   const table = predictionTable(preds, matches);
   const predsOf = (mid: string) => preds.filter((p) => p.match_id === mid);
+  const openList: OpenMatch[] = open.map((m) => ({ m, tour: tourById[m.tournament_id]?.name || "", a: predsOf(m.id).filter((p) => p.pick === m.a_id).length, b: predsOf(m.id).filter((p) => p.pick === m.b_id).length, when: m.scheduled_at ? fmtWhen(m.scheduled_at) : undefined }));
 
   return (
     <>
@@ -39,7 +40,8 @@ export default function Bolao() {
       <WhoAmI trainers={trainers} hint={tr("Para palpitar, entre com seu PIN de treinador. Sem PIN? Peça ao admin.", "To predict, sign in with your trainer PIN. No PIN? Ask the admin.")} />
 
       <section className="section">
-        <div className="card-title"><Ic n="ticket" /><h2>{tr("Partidas abertas", "Open matches")}</h2><span className="spacer" /><span className="count"><b>{open.length}</b></span></div>
+        <div className="card-title"><Ic n="ticket" /><h2>{tr("Partidas abertas", "Open matches")}</h2><span className="spacer" /><span className="count"><b>{open.length}</b></span>
+          {open.length > 0 && <ShareBtn className="btn sm" label={tr("Chamar pra palpitar", "Invite to predict")} title={tr("Compartilhar partidas abertas do bolão", "Share open matches")} filename="bolao-aberto.png" render={() => bolaoOpenImage(openList, byId)} caption={() => bolaoOpenCaption(openList, byId)} />}</div>
         {open.length ? <div className="bolao-grid">{open.map((m) => <PredictCard key={m.id} m={m} tour={tourById[m.tournament_id]?.name} byId={byId} preds={predsOf(m.id)} canPick={!!me} myId={me?.id} pin={me?.pin} onDone={reload} />)}</div>
           : <EmptyBox icon="ticket">{tours.some((t) => t.status === "running") ? tr("Nenhuma partida aberta para palpite agora. Elas aparecem quando os dois lados da partida estão definidos.", "No match open for predictions right now. They show up once both sides are known.") : tr("Quando um torneio estiver em andamento, as partidas aparecem aqui.", "When a tournament is running, its matches show up here.")}</EmptyBox>}
       </section>

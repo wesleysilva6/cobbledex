@@ -10,6 +10,8 @@ import {
   LEGEND_LABELS, type Challenge, type Trainer,
 } from "./api";
 import { Avatar, Modal, ConfirmBtn, TeamStrip } from "./parts";
+import { ShareBtn, slug } from "./share";
+import { challengeImage, challengeCaption, challengeBoardImage, challengeBoardCaption } from "./cards";
 
 const today = () => new Date().toISOString().slice(0, 10);
 const plusDays = (d: string, n: number) => { const x = new Date(d + "T12:00"); x.setDate(x.getDate() + n); return x.toISOString().slice(0, 10); };
@@ -82,7 +84,8 @@ export default function Challenges() {
 
         <div className="grid cols-2 section">
           <section className="card">
-            <div className="card-title"><Ic n="medal" /><h2>{tr("Quem mais cumpriu", "Top challengers")}</h2><span className="spacer" /><small className="muted">{cur?.name || tr("geral", "all-time")}</small></div>
+            <div className="card-title"><Ic n="medal" /><h2>{tr("Quem mais cumpriu", "Top challengers")}</h2><span className="spacer" /><small className="muted">{cur?.name || tr("geral", "all-time")}</small>
+              {board.length > 0 && <ShareBtn className="btn ghost sm" label="" title={tr("Compartilhar quem mais cumpriu", "Share top challengers")} filename="desafios-ranking.png" render={() => challengeBoardImage(board, cur?.name || tr("geral", "all-time"))} caption={() => challengeBoardCaption(board, cur?.name || tr("geral", "all-time"))} />}</div>
             {board.length ? <ol className="ch-board">{board.map((r, i) => (
               <li key={r.t.id}><b className="cb-pos">{i + 1}</b><Link className="trainer-link" to={`/trainer/${r.t.id}`}><Avatar t={r.t} size={30} /><span>{r.t.name}</span></Link><span className="spacer" /><small className="muted">{r.n} {r.n === 1 ? tr("desafio", "challenge") : tr("desafios", "challenges")}</small><b className="pts">+{r.pts}</b></li>
             ))}</ol> : <p className="muted">{tr("Ninguém cumpriu um desafio nesta temporada ainda.", "Nobody has completed a challenge this season yet.")}</p>}
@@ -126,6 +129,8 @@ function ChallengeCard({ c, done, trainers, dex, isAdmin, onEdit, onChange, big 
         <span className="ch-ico"><Ic n="target" /></span>
         <div><h3>{c.title}</h3><small className="muted">{fmt(c.starts_on)}{c.ends_on ? ` – ${fmt(c.ends_on)}` : ""}</small></div>
         <span className="spacer" /><span className="chip violet">+{c.points} pts</span>
+        <ShareBtn className="btn ghost sm" label="" title={`${tr("Compartilhar desafio", "Share challenge")}: ${c.title}`} filename={`desafio-${slug(c.title)}.png`}
+          render={() => challengeImage({ c, done: trainers.filter((t) => done.includes(t.id)), dex, open: isOpen(c), fmt })} caption={() => challengeCaption({ c, done: trainers.filter((t) => done.includes(t.id)), dex, open: isOpen(c), fmt })} />
       </div>
       {c.description && <p className="ch-desc">{c.description}</p>}
       {team.length > 0 && <TeamStrip team={team} dex={dex} size={40} />}

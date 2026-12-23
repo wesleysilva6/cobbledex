@@ -8,7 +8,7 @@ import { useAsync, dexById } from "../lib/data";
 import { listTrainers, getTrainer, listRanking, listTournaments, allParticipations, allMatches, listSeasons, listCompletions, sortRanking, nemesis, victim, perTournament, medalTable, winStreaks, supabase, q, useAuth, type Trainer } from "./api";
 import { WLBars } from "./charts";
 import { ShareBtn, slug } from "./share";
-import { trainerImage } from "./cards";
+import { trainerImage, trainersImage, trainersCaption, type TrainerTile } from "./cards";
 import { badgesFor } from "./badges";
 import { Avatar, ElementChips, Modal, TrainerForm, ConfirmBtn, TeamStrip } from "./parts";
 
@@ -31,12 +31,16 @@ export default function Trainers() {
   const pos = Object.fromEntries(ranked.map((r, i) => [r.id, { ...r, pos: i + 1 }]));
   const n = norm(qq);
   const list = trainers.filter((t) => (!n || norm(t.name + " " + (t.nickname || "")).includes(n)) && (!el || t.types.includes(el)));
+  const tiles: TrainerTile[] = trainers.filter((t) => t.active).map((t) => ({ t, pos: pos[t.id]?.pos, points: pos[t.id]?.points ?? 0, titles: pos[t.id]?.titles ?? 0, fav: t.favorite_pokemon ? dex[t.favorite_pokemon] : undefined })).sort((a, b) => (a.pos ?? 99) - (b.pos ?? 99));
   const close = (saved?: Trainer) => { setEdit(null); if (sp.get("new")) setSp({}, { replace: true }); if (saved) setRev((x) => x + 1); };
 
   return (
     <>
       <PageHead title={tr("Treinadores", "Trainers")} eyebrow="Arena" lead={tr("Os treinadores do servidor, cada um com seu elemento. Clique para ver títulos, partidas e histórico.", "The server's trainers, each with their element. Click to see titles, matches and history.")}
-        right={isAdmin ? <button className="btn primary" onClick={() => setEdit("new")}><Ic n="plus" /> {tr("Novo treinador", "New trainer")}</button> : <div className="count"><b>{trainers.length}</b></div>} />
+        right={<div className="row" style={{ gap: 8, flexWrap: "wrap", justifyContent: "flex-end" }}>
+          {tiles.length > 0 && <ShareBtn title={tr("Compartilhar treinadores", "Share trainers")} filename="treinadores-arena.png" render={() => trainersImage(tiles)} caption={() => trainersCaption(tiles)} />}
+          {isAdmin ? <button className="btn primary" onClick={() => setEdit("new")}><Ic n="plus" /> {tr("Novo treinador", "New trainer")}</button> : <div className="count"><b>{trainers.length}</b></div>}
+        </div>} />
       {trainers.length > 0 && (
         <div className="filter-panel"><div className="filters" style={{ margin: 0 }}>
           <label>{tr("Buscar", "Search")}<SearchInput value={qq} onChange={setQ} ph={tr("Nome ou nick", "Name or nick")} /></label>

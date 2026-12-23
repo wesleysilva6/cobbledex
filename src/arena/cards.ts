@@ -4,7 +4,8 @@ import { tr, locale } from "../lib/i18n";
 import { iconSrc, typeName } from "../lib/ui";
 import type { Mon } from "../lib/data";
 import { W, H, C, DISPLAY, BODY, MONO, setup, toBlob, background, fitText, crown, avatar, roundRect, footer, loadImg, typeColor, today, type Person } from "./share";
-import type { Match, Trainer, Standing, Rivalry, TypeRate, PredRow, Medals, DraftView, DraftMode, Side, RankRow, Streak } from "./api";
+import { typeSvg } from "../lib/typeicons";
+import type { Match, Trainer, Standing, Rivalry, TypeRate, PredRow, Medals, DraftView, DraftMode, Side, RankRow, Streak, Challenge } from "./api";
 
 type ById = Record<string, Trainer>;
 type Dex = Record<string, Mon>;
@@ -79,6 +80,8 @@ function sectionTitle(ctx: CanvasRenderingContext2D, text: string, x: number, y:
 }
 
 const link = (path: string) => `${location.origin}${path}`;
+/** "1 palpite" / "3 palpites" (pt e en). */
+export const pl = (n: number, pt: [string, string], en: [string, string]) => `${n} ${tr(pt, en)[n === 1 ? 0 : 1]}`;
 
 // ================================================================== partida
 export type MatchCardInput = { tName: string; bestOf: number; m: Match; byId: ById; teams: Record<Side, string[]>; dex: Dex; label: string; formatName?: string };
@@ -348,7 +351,7 @@ export async function hallImage(o: { medals: Medals[]; recs: HallRecord[]; byId:
       if (t) { avatar(ctx, t, pics[t.id] ?? null, x + 38, yy + 120, 14); ctx.fillStyle = C.text2; ctx.textBaseline = "middle"; fitText(ctx, t.name + (r.ids.length > 1 ? ` +${r.ids.length - 1}` : ""), x + 62, yy + 121, cw - 90, 600, 22, BODY, 15); }
     });
   }
-  footer(ctx, tr(`${o.champions} torneio(s) · ${today()}`, `${o.champions} tournament(s) · ${today()}`));
+  footer(ctx, `${pl(o.champions, ["torneio", "torneios"], ["tournament", "tournaments"])} · ${today()}`);
   return toBlob(cv);
 }
 export async function recordImage(r: HallRecord, byId: ById): Promise<Blob> {
@@ -594,3 +597,381 @@ export function rankingCaption(rows: RankRow[], season?: string) {
     ...top.map((r, i) => `${MEDAL[i] || `${i + 1}.`} ${r.name} · ${r.points} pt${r.points === 1 ? "" : "s"}${r.titles ? ` · ${r.titles}🏆` : ""} (${r.wins}V ${r.losses}D)`),
     ...(top[0]?.points ? ["", tr(`👑 ${top[0].name} é o Mestre Pokémon!`, `👑 ${top[0].name} is the Pokémon Master!`)] : []), "", link("/ranking")].join("\n");
 }
+
+
+// ================================================================== utilidades extras
+/** Cor de CSS ("var(--t-fire)" ou hex) para o canvas. */
+const cssColor = (c: string) => {
+  const m = /^var\((--[\w-]+)/.exec(c || "");
+  return (m ? getComputedStyle(document.documentElement).getPropertyValue(m[1]).trim() : c) || "#5b6b82";
+};
+/** Ícone do tipo como imagem (branco, com os recortes na cor do tipo). */
+function typeIcon(tp: string) {
+  const col = typeColor(tp);
+  const inner = typeSvg(tp).replace(/var\(--tc,\s*#222\)/g, col).replace(/currentColor/g, "#fff");
+  const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" width="96" height="96" fill="#fff" color="#fff">${inner}</svg>`;
+  return loadImg(`data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`);
+}
+/** Quebra o texto em linhas (máx. `max` linhas, com "…" no fim). Devolve a altura usada. */
+function wrap(ctx: CanvasRenderingContext2D, text: string, x: number, y: number, maxW: number, lineH: number, max = 4) {
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let cur = "";
+  for (const w of words) {
+    const t = cur ? `${cur} ${w}` : w;
+    if (ctx.measureText(t).width > maxW && cur) { lines.push(cur); cur = w; } else cur = t;
+  }
+  if (cur) lines.push(cur);
+  const out = lines.slice(0, max);
+  if (lines.length > max) out[max - 1] = out[max - 1].replace(/\s*\S*$/, "") + "…";
+  out.forEach((l, i) => ctx.fillText(l, x, y + i * lineH));
+  return out.length * lineH;
+}
+/** Linhas de líderes genéricas (posição, foto, nome, valor à direita, detalhe). */
+function leaderRows(ctx: CanvasRenderingContext2D, rows: { t?: Trainer; img: HTMLImageElement | null; right: string; sub?: string }[], y0: number, rowH: number, accent: string) {
+  rows.forEach((r, i) => {
+    const y = y0 + i * rowH, mid = y + (rowH - 12) / 2;
+    roundRect(ctx, 64, y, W - 128, rowH - 12, 18, i === 0 ? accent + "22" : "#151c29cc", i === 0 ? accent + "77" : C.line);
+    ctx.textBaseline = "middle"; ctx.textAlign = "center"; ctx.fillStyle = i < 3 ? C.text : C.muted; ctx.font = `800 26px ${MONO}`;
+    ctx.fillText(MEDAL[i] || String(i + 1), 110, mid);
+    if (r.t) avatar(ctx, r.t, r.img, 180, mid, 25);
+    ctx.textAlign = "left"; ctx.fillStyle = C.text; fitText(ctx, r.t?.name || "?", 222, mid, 400, 700, 30, BODY, 18);
+    ctx.textAlign = "right"; ctx.font = `800 30px ${MONO}`; ctx.fillText(r.right, r.sub ? W - 260 : W - 96, mid);
+    if (r.sub) { ctx.fillStyle = C.muted; ctx.font = `600 22px ${MONO}`; ctx.fillText(r.sub, W - 96, mid); }
+  });
+}
+
+// ================================================================== roleta
+export type WheelItem = { label: string; color: string; img?: string; pixel?: boolean; round?: boolean; tp?: string; types?: string[]; sub?: string };
+async function itemPic(e: WheelItem) {
+  if (e.tp) return typeIcon(e.tp);
+  return e.img ? loadImg(e.img) : null;
+}
+function drawItemPic(ctx: CanvasRenderingContext2D, e: WheelItem, img: HTMLImageElement | null, cx: number, cy: number, r: number) {
+  const col = cssColor(e.color);
+  ctx.save();
+  ctx.beginPath(); ctx.arc(cx, cy, r, 0, Math.PI * 2);
+  ctx.fillStyle = e.tp ? col : "#1b2333"; ctx.fill();
+  ctx.lineWidth = Math.max(4, r * 0.06); ctx.strokeStyle = col; ctx.stroke();
+  if (img) {
+    ctx.clip();
+    ctx.imageSmoothingEnabled = !e.pixel;
+    const s = e.round ? r * 2 : e.tp ? r * 1.15 : r * 1.55;
+    if (e.round) {
+      const k = Math.max(s / img.width, s / img.height);
+      ctx.drawImage(img, cx - (img.width * k) / 2, cy - (img.height * k) / 2, img.width * k, img.height * k);
+    } else ctx.drawImage(img, cx - s / 2, cy - s / 2, s, s);
+  } else {
+    ctx.fillStyle = C.text; ctx.textAlign = "center"; ctx.textBaseline = "middle"; ctx.font = `800 ${r * 0.8}px ${DISPLAY}`;
+    ctx.fillText(e.label.slice(0, 2).toUpperCase(), cx, cy + 2);
+  }
+  ctx.restore();
+}
+/** Mini roda decorativa. */
+function wheelDeco(ctx: CanvasRenderingContext2D, cx: number, cy: number, r: number, colors: string[]) {
+  const n = colors.length;
+  colors.forEach((c, i) => {
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, r, (i / n) * Math.PI * 2 - Math.PI / 2, ((i + 1) / n) * Math.PI * 2 - Math.PI / 2); ctx.closePath();
+    ctx.fillStyle = cssColor(c); ctx.fill(); ctx.strokeStyle = C.bg; ctx.lineWidth = 4; ctx.stroke();
+  });
+  ctx.beginPath(); ctx.arc(cx, cy, r + 8, 0, Math.PI * 2); ctx.strokeStyle = "#ffffff22"; ctx.lineWidth = 10; ctx.stroke();
+  ctx.beginPath(); ctx.arc(cx, cy, r * 0.18, 0, Math.PI * 2); ctx.fillStyle = C.bg; ctx.fill(); ctx.strokeStyle = C.text; ctx.lineWidth = 6; ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(cx - 26, cy - r - 34); ctx.lineTo(cx + 26, cy - r - 34); ctx.lineTo(cx, cy - r + 10); ctx.closePath(); ctx.fillStyle = C.text; ctx.fill();
+}
+const WHEEL_COLORS = ["#ff5a4e", "#f7c548", "#2fc4a5", "#5aa3ff", "#a66bff", "#ff7eb6", "#ff9a4d", "#6fcf5a"];
+
+export async function wheelResultImage(o: { title: string; items: WheelItem[]; live: boolean; by?: string }): Promise<Blob> {
+  const items = o.items.slice(0, 6);
+  const { cv, ctx } = await setup();
+  const imgs = await Promise.all(items.map(itemPic));
+  background(ctx, (o.live ? "#ff5a4e" : "#f7c548") + "30");
+  header(ctx, `${o.live ? tr("🔴 Roleta ao vivo", "🔴 Live wheel") : tr("Roleta", "Wheel")} · ${o.title}`, items.length > 1 ? tr("Sorteados", "Drawn") : tr("Saiu na roleta!", "The wheel says!"), o.live ? C.accent : C.gold);
+  if (items.length === 1) {
+    const e = items[0];
+    wheelDeco(ctx, W / 2, 560, 250, WHEEL_COLORS);
+    drawItemPic(ctx, e, imgs[0], W / 2, 560, 190);
+    ctx.fillStyle = C.text; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+    fitText(ctx, e.label, W / 2, 940, W - 140, 800, 96, DISPLAY);
+    if (e.types?.length) typePills(ctx, e.types, W / 2, 1000);
+    else if (e.sub) { ctx.fillStyle = C.muted; fitText(ctx, e.sub, W / 2, 1010, W - 200, 600, 32, MONO, 18); }
+  } else {
+    const cols = items.length <= 4 ? 2 : 3, cw = (W - 128 - (cols - 1) * 24) / cols, ch = items.length <= 4 ? 380 : 400;
+    const rows = Math.ceil(items.length / cols), top = 300 + Math.max(0, (H - 470 - rows * (ch + 24)) / 2);
+    items.forEach((e, i) => {
+      const x = 64 + (i % cols) * (cw + 24), y = top + Math.floor(i / cols) * (ch + 24);
+      roundRect(ctx, x, y, cw, ch, 26, "#151c29e6", C.line);
+      ctx.fillStyle = C.muted; ctx.font = `800 26px ${MONO}`; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic"; ctx.fillText(String(i + 1), x + 22, y + 44);
+      drawItemPic(ctx, e, imgs[i], x + cw / 2, y + 150, cols === 2 ? 105 : 90);
+      ctx.fillStyle = C.text; ctx.textAlign = "center"; fitText(ctx, e.label, x + cw / 2, y + 300, cw - 30, 800, cols === 2 ? 44 : 36, DISPLAY, 20);
+      if (e.types?.length) { ctx.font = `700 20px ${MONO}`; ctx.fillStyle = C.text2; ctx.fillText(e.types.map((tp) => typeName(tp)).join(" / "), x + cw / 2, y + 344); }
+      else if (e.sub) { ctx.font = `600 20px ${MONO}`; ctx.fillStyle = C.muted; ctx.fillText(e.sub, x + cw / 2, y + 344); }
+    });
+  }
+  footer(ctx, o.by ? tr(`girada por ${o.by}`, `spun by ${o.by}`) : today());
+  return toBlob(cv);
+}
+export const wheelResultCaption = (o: { title: string; items: WheelItem[]; live: boolean; by?: string }) => [
+  `🎡 ${o.live ? tr("*Roleta ao vivo*", "*Live wheel*") : tr("*Roleta*", "*Wheel*")} · ${o.title}${o.by ? tr(` (girada por ${o.by})`, ` (spun by ${o.by})`) : ""}`, "",
+  ...(o.items.length === 1 ? [tr(`Saiu: *${o.items[0].label}*!`, `Result: *${o.items[0].label}*!`)] : [tr("Sorteados:", "Drawn:"), ...o.items.map((e, i) => `${i + 1}. ${e.label}`)]),
+  "", o.live ? tr("Assista os próximos sorteios ao vivo:", "Watch the next draws live:") : tr("Gire você também:", "Spin it yourself:"), link(o.live ? "/wheel?live=1" : "/wheel"),
+].join("\n");
+
+export async function wheelLiveImage(o: { title?: string; last?: string }): Promise<Blob> {
+  const { cv, ctx } = await setup();
+  background(ctx, "#ff5a4e40");
+  header(ctx, tr("🔴 Ao vivo agora", "🔴 Live now"), tr("Roleta ao vivo", "Live wheel"), C.accent);
+  wheelDeco(ctx, W / 2, 600, 290, WHEEL_COLORS);
+  ctx.fillStyle = C.text; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  fitText(ctx, tr("Entra pra ver o sorteio junto!", "Join and watch the draw together!"), W / 2, 1010, W - 140, 800, 56, DISPLAY);
+  ctx.fillStyle = C.text2;
+  fitText(ctx, o.title ? tr(`Sorteando: ${o.title}`, `Drawing: ${o.title}`) : tr("Todo mundo vê a mesma roda girar", "Everyone sees the same spin"), W / 2, 1070, W - 160, 600, 32, BODY, 20);
+  if (o.last) { ctx.fillStyle = C.muted; fitText(ctx, tr(`Último resultado: ${o.last}`, `Last result: ${o.last}`), W / 2, 1120, W - 160, 600, 26, MONO, 16); }
+  footer(ctx, link("/wheel?live=1").replace(/^https?:\/\//, ""));
+  return toBlob(cv);
+}
+export const wheelLiveCaption = (o: { title?: string; last?: string }) => [
+  tr("🔴 *Roleta ao vivo agora!*", "🔴 *Live wheel now!*"), o.title ? tr(`Sorteando: ${o.title}`, `Drawing: ${o.title}`) : "",
+  o.last ? tr(`Último resultado: ${o.last}`, `Last result: ${o.last}`) : "",
+  "", tr("Entra pra ver a roda girar junto com a turma 👇", "Join and watch the wheel spin with everyone 👇"), link("/wheel?live=1"),
+].filter((x, i, a) => x !== "" || (a[i - 1] !== "" && i > 0)).join("\n");
+
+// ================================================================== estatísticas (resumo e carrasco)
+export type Highlight = { emoji: string; label: string; id: string; value: string };
+export async function statsSummaryImage(o: { season: string; cards: [string, string][]; rivals: Rivalry[]; usage: [string, number][]; types: TypeRate[]; byId: ById; dex: Dex; highlights?: Highlight[] }): Promise<Blob> {
+  const { cv, ctx } = await setup();
+  const rv = o.rivals.slice(0, 3), us = o.usage.slice(0, 6), hl = (o.highlights || []).slice(0, 4);
+  const [pics, mons] = await Promise.all([photoMap([...rv.flatMap((r) => [r.a, r.b]), ...hl.map((x) => x.id)], o.byId), monImgs(us.map(([id]) => id), o.dex)]);
+  background(ctx, "#338ced30");
+  header(ctx, `${tr("Arena · Estatísticas", "Arena · Stats")} · ${o.season}`, tr("A Arena em números", "The Arena in numbers"), "#7fb6f2");
+  const cs = o.cards.filter(([v]) => v !== "0").slice(0, 4), cw = (W - 128 - (cs.length - 1) * 16) / Math.max(1, cs.length);
+  cs.forEach(([v, l], i) => {
+    const x = 64 + i * (cw + 16);
+    roundRect(ctx, x, 260, cw, 150, 20, "#151c29e6", C.line);
+    ctx.fillStyle = C.text; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; fitText(ctx, v, x + cw / 2, 340, cw - 20, 800, 60, DISPLAY, 30);
+    ctx.fillStyle = C.muted; ctx.font = `600 18px ${MONO}`; wrap(ctx, l, x + cw / 2, 372, cw - 24, 22, 2);
+  });
+  let y = 470;
+  if (rv.length) {
+    sectionTitle(ctx, tr("Maiores rivalidades", "Biggest rivalries"), 64, y); y += 18;
+    rv.forEach((r) => {
+      roundRect(ctx, 64, y, W - 128, 84, 18, "#151c29e6", C.line);
+      const mid = y + 42, A = o.byId[r.a], B = o.byId[r.b];
+      if (A) avatar(ctx, A, pics[r.a] ?? null, 112, mid, 26);
+      if (B) avatar(ctx, B, pics[r.b] ?? null, W - 112, mid, 26);
+      ctx.textBaseline = "middle"; ctx.fillStyle = C.text;
+      ctx.textAlign = "left"; fitText(ctx, A?.name || "?", 152, mid, 280, 700, 28, BODY, 16);
+      ctx.textAlign = "right"; fitText(ctx, B?.name || "?", W - 152, mid, 280, 700, 28, BODY, 16);
+      ctx.textAlign = "center"; ctx.font = `800 40px ${DISPLAY}`; ctx.fillText(`${r.aw} × ${r.bw}`, W / 2, mid);
+      y += 96;
+    });
+    y += 24;
+  }
+  if (hl.length && y + 60 + Math.ceil(hl.length / 2) * 132 < H - 150) {
+    sectionTitle(ctx, tr("Destaques", "Highlights"), 64, y); y += 18;
+    const cw2 = (W - 128 - 20) / 2;
+    hl.forEach((x, i) => {
+      const cx = 64 + (i % 2) * (cw2 + 20), cy = y + Math.floor(i / 2) * 132;
+      roundRect(ctx, cx, cy, cw2, 116, 18, "#151c29e6", C.line);
+      const t = o.byId[x.id];
+      if (t) avatar(ctx, t, pics[x.id] ?? null, cx + 58, cy + 58, 34);
+      ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = C.muted; fitText(ctx, `${x.emoji} ${x.label.toUpperCase()}`, cx + 108, cy + 40, cw2 - 124, 700, 17, MONO, 12);
+      ctx.fillStyle = C.text; fitText(ctx, t?.name || "?", cx + 108, cy + 76, cw2 - 124, 800, 32, DISPLAY, 18);
+      ctx.fillStyle = C.text2; ctx.font = `600 20px ${MONO}`; ctx.fillText(x.value, cx + 108, cy + 102);
+    });
+    y += Math.ceil(hl.length / 2) * 132 + 24;
+  }
+  if (us.length && y + 200 < H - 120) {
+    sectionTitle(ctx, tr("Mais usados", "Most used"), 64, y); y += 18;
+    const size = 128, gap = (W - 128 - 6 * size) / 5;
+    us.forEach(([id, n], i) => {
+      const x = 64 + i * (size + gap);
+      drawMon(ctx, mons[i], o.dex[id], x, y, size);
+      ctx.fillStyle = C.text; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; fitText(ctx, `${o.dex[id]?.name || id} ×${n}`, x + size / 2, y + size + 30, size + gap - 6, 700, 20, BODY, 13);
+    });
+    y += size + 70;
+  }
+  if (o.types[0] && y < H - 220) {
+    const best = [...o.types].sort((a, b) => b.wins / b.played - a.wins / a.played)[0];
+    ctx.fillStyle = C.text2; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.font = `700 30px ${BODY}`;
+    ctx.fillText(tr(`🔥 Tipo que mais vence: ${typeName(best.type)} (${Math.round((best.wins / best.played) * 100)}%)`, `🔥 Winningest type: ${typeName(best.type)} (${Math.round((best.wins / best.played) * 100)}%)`), W / 2, y + 10);
+  }
+  footer(ctx, today());
+  return toBlob(cv);
+}
+export function statsSummaryCaption(o: { season: string; cards: [string, string][]; rivals: Rivalry[]; usage: [string, number][]; types: TypeRate[]; byId: ById; dex: Dex; highlights?: Highlight[] }) {
+  const lines = [tr(`📊 *A Arena em números* · ${o.season}`, `📊 *The Arena in numbers* · ${o.season}`), "", ...o.cards.filter(([v]) => v !== "0").map(([v, l]) => `• ${v} ${l}`)];
+  if (o.highlights?.length) lines.push("", tr("⭐ Destaques:", "⭐ Highlights:"), ...o.highlights.map((x) => `${x.emoji} ${x.label}: ${nm(o.byId, x.id)} (${x.value})`));
+  if (o.rivals.length) lines.push("", tr("⚔️ Maiores rivalidades:", "⚔️ Biggest rivalries:"), ...o.rivals.slice(0, 3).map((r) => `${nm(o.byId, r.a)} ${r.aw} × ${r.bw} ${nm(o.byId, r.b)}`));
+  if (o.usage.length) lines.push("", tr("🔝 Mais usados:", "🔝 Most used:"), o.usage.slice(0, 5).map(([id, n]) => `${o.dex[id]?.name || id} (${n})`).join(", "));
+  if (o.types.length) { const b = [...o.types].sort((x, y) => y.wins / y.played - x.wins / x.played)[0]; lines.push("", tr(`🔥 Tipo que mais vence: ${typeName(b.type)} (${Math.round((b.wins / b.played) * 100)}%)`, `🔥 Winningest type: ${typeName(b.type)} (${Math.round((b.wins / b.played) * 100)}%)`)); }
+  lines.push("", link("/stats"));
+  return lines.join("\n");
+}
+
+export type NemRow = { t: Trainer; nem: { t: Trainer; n: number } | null; vic: { t: Trainer; n: number } | null };
+export async function nemesisImage(rows: NemRow[]): Promise<Blob> {
+  const list = rows.slice(0, 12), rowH = 82, top = 300;
+  const { cv, ctx } = await setup(W, Math.max(1000, top + 40 + list.length * rowH + 130));
+  const ppl = new Map<string, Trainer>();
+  list.forEach((r) => [r.t, r.nem?.t, r.vic?.t].forEach((t) => t && ppl.set(t.id, t)));
+  const imgs = await photos([...ppl.values()]);
+  const pic = Object.fromEntries([...ppl.keys()].map((id, i) => [id, imgs[i]]));
+  background(ctx, "#ff5a4e2a");
+  header(ctx, tr("Arena · Estatísticas", "Arena · Stats"), tr("Carrasco e freguês", "Nemesis and victim"), C.accent);
+  const cols = [64, 400, 740];
+  ctx.fillStyle = C.muted; ctx.font = `700 20px ${MONO}`; ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+  [tr("TREINADOR", "TRAINER"), tr("CARRASCO 💀", "NEMESIS 💀"), tr("FREGUÊS 🍗", "VICTIM 🍗")].forEach((l, i) => ctx.fillText(l, cols[i] + 8, top + 20));
+  list.forEach((r, i) => {
+    const y = top + 40 + i * rowH, mid = y + (rowH - 10) / 2;
+    roundRect(ctx, 64, y, W - 128, rowH - 10, 16, i % 2 ? "#151c29cc" : "#1b2333cc", C.line);
+    const cell = (t: Trainer | undefined, x: number, w: number, sub?: string) => {
+      ctx.textBaseline = "middle"; ctx.textAlign = "left";
+      if (!t) { ctx.fillStyle = C.muted; ctx.font = `600 24px ${BODY}`; ctx.fillText("—", x + 20, mid); return; }
+      avatar(ctx, t, pic[t.id] ?? null, x + 38, mid, 22);
+      ctx.fillStyle = C.text; fitText(ctx, t.name, x + 70, sub ? mid - 11 : mid, w - 80, 700, 25, BODY, 15);
+      if (sub) { ctx.fillStyle = C.muted; ctx.font = `600 17px ${MONO}`; ctx.fillText(sub, x + 70, mid + 16); }
+    };
+    cell(r.t, cols[0], 330);
+    cell(r.nem?.t, cols[1], 330, r.nem ? tr(`venceu ${r.nem.n}×`, `beat them ${r.nem.n}×`) : undefined);
+    cell(r.vic?.t, cols[2], W - 64 - cols[2], r.vic ? tr(`perdeu ${r.vic.n}×`, `lost ${r.vic.n}×`) : undefined);
+  });
+  footer(ctx, today());
+  return toBlob(cv);
+}
+export const nemesisCaption = (rows: NemRow[]) => [tr("💀 *Carrasco e freguês da Arena*", "💀 *Arena nemesis and victims*"), "",
+  ...rows.map((r) => `• ${r.t.name}: ${tr("carrasco", "nemesis")} ${r.nem ? `${r.nem.t.name} (${r.nem.n}×)` : "—"} · ${tr("freguês", "victim")} ${r.vic ? `${r.vic.t.name} (${r.vic.n}×)` : "—"}`),
+  "", link("/stats")].join("\n");
+
+// ================================================================== bolão aberto
+export type OpenMatch = { m: Match; tour: string; a: number; b: number; when?: string };
+export async function bolaoOpenImage(list: OpenMatch[], byId: ById): Promise<Blob> {
+  const ms = list.slice(0, 8), top = 290;
+  const rowH = Math.max(165, Math.min(250, Math.floor((H - top - 150) / Math.max(1, ms.length))));
+  const y0 = top + Math.max(0, (H - top - 150 - ms.length * rowH) / 2);
+  const { cv, ctx } = await setup(W, Math.max(H, top + ms.length * rowH + 150));
+  const pics = await photoMap(ms.flatMap(({ m }) => [m.a_id, m.b_id]), byId);
+  background(ctx, "#9b7bff34");
+  header(ctx, tr("Arena · Bolão", "Arena · Predictions"), tr("Quem vence? Palpite!", "Who wins? Predict!"), "#b9a4ff");
+  ms.forEach(({ m, tour, a, b, when }, i) => {
+    const y = y0 + i * rowH, hgt = rowH - 18, tot = a + b;
+    roundRect(ctx, 64, y, W - 128, hgt, 22, "#151c29e6", C.line);
+    const mid = y + hgt * 0.37, A = byId[m.a_id!], B = byId[m.b_id!];
+    const r = Math.min(52, hgt * 0.22);
+    if (A) avatar(ctx, A, pics[A.id] ?? null, 64 + 30 + r, mid, r);
+    if (B) avatar(ctx, B, pics[B.id] ?? null, W - 64 - 30 - r, mid, r);
+    ctx.textBaseline = "middle"; ctx.fillStyle = C.text;
+    ctx.textAlign = "left"; fitText(ctx, A?.name || "?", 64 + 50 + 2 * r, mid, 290, 800, hgt > 200 ? 44 : 36, BODY, 20);
+    ctx.textAlign = "right"; fitText(ctx, B?.name || "?", W - 64 - 50 - 2 * r, mid, 290, 800, hgt > 200 ? 44 : 36, BODY, 20);
+    ctx.textAlign = "center"; ctx.fillStyle = "#b9a4ff"; ctx.font = `800 ${hgt > 200 ? 50 : 40}px ${DISPLAY}`; ctx.fillText("VS", W / 2, mid);
+    // rodapé da linha: torneio · horário, e a divisão dos palpites
+    const fy = y + hgt - 34, bx = 64 + 30, bw = W - 128 - 60;
+    ctx.fillStyle = C.muted; ctx.font = `600 19px ${MONO}`; ctx.textAlign = "center";
+    fitText(ctx, [tour, when, tot ? pl(tot, ["palpite", "palpites"], ["pick", "picks"]) : tr("ninguém palpitou ainda", "no picks yet")].filter(Boolean).join(" · "), W / 2, fy - 22, bw - 160, 600, 19, MONO, 13);
+    // % de cada lado nas pontas da barra (abaixo dos avatares, sem encostar neles)
+    const px = tot ? 78 : 0, barX = bx + px, barW = bw - 2 * px;
+    roundRect(ctx, barX, fy, barW, 12, 6, "#1b2333");
+    if (tot) roundRect(ctx, barX, fy, Math.max(12, barW * (a / tot)), 12, 6, "#b9a4ff");
+    if (tot) {
+      ctx.fillStyle = C.text2; ctx.font = `700 21px ${MONO}`; ctx.textBaseline = "middle";
+      ctx.textAlign = "left"; ctx.fillText(`${Math.round((a / tot) * 100)}%`, bx, fy + 7);
+      ctx.textAlign = "right"; ctx.fillText(`${Math.round((b / tot) * 100)}%`, bx + bw, fy + 7);
+    }
+  });
+  footer(ctx, pl(list.length, ["partida aberta", "partidas abertas"], ["open match", "open matches"]));
+  return toBlob(cv);
+}
+export const bolaoOpenCaption = (list: OpenMatch[], byId: ById) => [tr("🎟️ *Bolão aberto!* Quem vence?", "🎟️ *Predictions are open!* Who wins?"), "",
+  ...list.map(({ m, tour, a, b, when }) => `⚔️ ${nm(byId, m.a_id)} × ${nm(byId, m.b_id)} · ${tour}${when ? ` · ${when}` : ""}${a + b ? ` (${a}–${b} · ${pl(a + b, ["palpite", "palpites"], ["pick", "picks"])})` : ""}`),
+  "", tr("Entra com seu PIN e dá seu palpite (1 ponto por acerto):", "Sign in with your PIN and make your pick (1 point each):"), link("/bolao")].join("\n");
+
+// ================================================================== desafios
+export async function challengeImage(o: { c: Challenge; done: Trainer[]; dex: Dex; open: boolean; fmt: (d: string) => string }): Promise<Blob> {
+  const { c } = o;
+  const tp = typeof c.params.type === "string" ? c.params.type : null;
+  const team = Array.isArray(c.params.team) ? (c.params.team as string[]) : c.params.mon ? [String(c.params.mon)] : [];
+  const { cv, ctx } = await setup();
+  const ppl = o.done.slice(0, 10);
+  const [mons, pics, tIcon] = await Promise.all([monImgs(team, o.dex), photos(ppl), tp ? typeIcon(tp) : Promise.resolve(null)]);
+  background(ctx, (tp ? typeColor(tp) : "#a66bff") + "40");
+  header(ctx, o.open ? tr("🎯 Desafio da semana", "🎯 Weekly challenge") : tr("🎯 Desafio encerrado", "🎯 Past challenge"), "", o.open ? "#c7a8ff" : C.muted);
+  // mede cada bloco para centralizar tudo na vertical
+  const titleLines = (() => { ctx.font = `800 84px ${DISPLAY}`; return ctx.measureText(c.title).width > W - 140 ? 2 : 1; })();
+  ctx.font = `500 38px ${BODY}`;
+  const descLines = c.description ? Math.min(5, (() => { let n = 1, cur = ""; for (const w of c.description!.split(/\s+/)) { const t = cur ? `${cur} ${w}` : w; if (ctx.measureText(t).width > W - 180 && cur) { n++; cur = w; } else cur = t; } return n; })()) : 0;
+  const monSize = team.length > 3 ? 130 : 170;
+  const blocks = [
+    tIcon ? 200 : 0,
+    titleLines * 92 + 10,
+    70,
+    descLines ? descLines * 52 + 30 : 0,
+    team.length ? Math.ceil(team.length / 3) * (monSize + 18) + 40 : 0,
+    130,
+  ];
+  const total = blocks.reduce((a, b) => a + b, 0);
+  let y = Math.max(150, 150 + (H - 150 - 130 - total) / 2);
+  if (tIcon) { ctx.beginPath(); ctx.arc(W / 2, y + 85, 85, 0, Math.PI * 2); ctx.fillStyle = typeColor(tp!); ctx.fill(); ctx.drawImage(tIcon, W / 2 - 54, y + 31, 108, 108); y += blocks[0]; }
+  ctx.fillStyle = C.text; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.font = `800 84px ${DISPLAY}`;
+  wrap(ctx, c.title, W / 2, y + 76, W - 140, 92, 2); y += blocks[1];
+  pill(ctx, `+${c.points} pts · ${o.fmt(c.starts_on)}${c.ends_on ? ` – ${o.fmt(c.ends_on)}` : ""}`, W / 2, y + 26, "#e2d4ff", "#a66bff33", "#a66bff88", 26); y += blocks[2];
+  if (descLines) { ctx.fillStyle = C.text2; ctx.font = `500 38px ${BODY}`; ctx.textAlign = "center"; wrap(ctx, c.description!, W / 2, y + 40, W - 180, 52, 5); y += blocks[3]; }
+  if (team.length) { monGrid(ctx, team, mons, o.dex, W / 2, y + 10, monSize, 3); y += blocks[4]; }
+  ctx.fillStyle = ppl.length ? TEAL : C.muted; ctx.font = `700 24px ${MONO}`; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  ctx.fillText(ppl.length ? tr(`✅ JÁ CUMPRIRAM (${o.done.length})`, `✅ COMPLETED (${o.done.length})`) : tr("NINGUÉM CUMPRIU AINDA. VAI SER VOCÊ? 👀", "NOBODY HAS DONE IT YET. WILL IT BE YOU? 👀"), W / 2, y + 20);
+  const r = 36, gap = 14, rowW = ppl.length * (2 * r) + Math.max(0, ppl.length - 1) * gap;
+  ppl.forEach((t, i) => avatar(ctx, t, pics[i], W / 2 - rowW / 2 + r + i * (2 * r + gap), y + 82, r));
+  footer(ctx, today());
+  return toBlob(cv);
+}
+export function challengeCaption(o: { c: Challenge; done: Trainer[]; dex: Dex; open: boolean; fmt: (d: string) => string }) {
+  const { c } = o;
+  const team = Array.isArray(c.params.team) ? (c.params.team as string[]) : c.params.mon ? [String(c.params.mon)] : [];
+  return [o.open ? tr(`🎯 *Desafio da semana: ${c.title}*`, `🎯 *Weekly challenge: ${c.title}*`) : tr(`🎯 *Desafio: ${c.title}* (encerrado)`, `🎯 *Challenge: ${c.title}* (over)`),
+    ...(c.description ? [c.description] : []),
+    ...(team.length ? [`🧩 ${team.map((id) => o.dex[id]?.name || id).join(", ")}`] : []),
+    "", `🏅 +${pl(c.points, ["ponto", "pontos"], ["point", "points"])} ${tr("no ranking", "in the ranking")} · ${o.fmt(c.starts_on)}${c.ends_on ? ` – ${o.fmt(c.ends_on)}` : ""}`,
+    o.done.length ? tr(`✅ Já cumpriram: ${o.done.map((t) => t.name).join(", ")}`, `✅ Completed by: ${o.done.map((t) => t.name).join(", ")}`) : tr("Ninguém cumpriu ainda. Vai ser você? 👀", "Nobody has done it yet. Will it be you? 👀"),
+    "", link("/challenges")].join("\n");
+}
+export async function challengeBoardImage(rows: { t: Trainer; n: number; pts: number }[], season: string): Promise<Blob> {
+  const list = rows.slice(0, 10);
+  const { cv, ctx } = await setup();
+  const imgs = await photos(list.map((r) => r.t));
+  background(ctx, "#a66bff30");
+  header(ctx, `${tr("Arena · Desafios", "Arena · Challenges")} · ${season}`, tr("Quem mais cumpriu", "Top challengers"), "#c7a8ff");
+  leaderRows(ctx, list.map((r, i) => ({ t: r.t, img: imgs[i], right: `+${r.pts}`, sub: pl(r.n, ["desafio", "desafios"], ["challenge", "challenges"]) })), 290, 88, "#a66bff");
+  footer(ctx, today());
+  return toBlob(cv);
+}
+export const challengeBoardCaption = (rows: { t: Trainer; n: number; pts: number }[], season: string) => [tr(`🎯 *Quem mais cumpriu desafios* · ${season}`, `🎯 *Top challengers* · ${season}`), "",
+  ...rows.map((r, i) => `${MEDAL[i] || `${i + 1}.`} ${r.t.name} · +${r.pts} pts (${pl(r.n, ["desafio", "desafios"], ["challenge", "challenges"])})`), "", link("/challenges")].join("\n");
+
+// ================================================================== treinadores
+export type TrainerTile = { t: Trainer; pos?: number; points: number; titles: number; fav?: Mon };
+export async function trainersImage(list: TrainerTile[]): Promise<Blob> {
+  const items = list.slice(0, 16);
+  const cols = items.length <= 6 ? 3 : 4, cw = (W - 128 - (cols - 1) * 18) / cols, ch = 330, top = 280;
+  const rows = Math.ceil(items.length / cols);
+  const { cv, ctx } = await setup(W, Math.max(H, top + rows * (ch + 18) + 120));
+  const [imgs, favs] = await Promise.all([photos(items.map((x) => x.t)), Promise.all(items.map((x) => (x.fav ? loadImg(iconSrc(x.fav)) : Promise.resolve(null))))]);
+  background(ctx, "#2fc4a52e");
+  header(ctx, "Arena", tr(`Os ${items.length} treinadores`, `The ${items.length} trainers`), TEAL);
+  items.forEach(({ t, pos, points, titles, fav }, i) => {
+    const x = 64 + (i % cols) * (cw + 18), y = top + Math.floor(i / cols) * (ch + 18);
+    const col = typeColor(t.types[0]);
+    roundRect(ctx, x, y, cw, ch, 24, "#151c29ee", pos === 1 && points > 0 ? "#f7c548aa" : C.line);
+    const g = ctx.createLinearGradient(x, y, x, y + 140); g.addColorStop(0, col + "55"); g.addColorStop(1, col + "00");
+    ctx.save(); ctx.beginPath(); ctx.roundRect(x + 1, y + 1, cw - 2, 140, [23, 23, 0, 0]); ctx.fillStyle = g; ctx.fill(); ctx.restore();
+    if (pos === 1 && points > 0) crown(ctx, x + cw / 2, y + 26, 34);
+    avatar(ctx, t, imgs[i], x + cw / 2, y + 112, 62);
+    if (fav && favs[i]) { ctx.save(); ctx.imageSmoothingEnabled = !!fav.icon; ctx.drawImage(favs[i]!, x + cw / 2 + 30, y + 120, 64, 64); ctx.restore(); }
+    ctx.fillStyle = C.text; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; fitText(ctx, t.name, x + cw / 2, y + 222, cw - 20, 800, 34, DISPLAY, 18);
+    ctx.font = `700 18px ${MONO}`; ctx.fillStyle = C.text2; fitText(ctx, t.types.map((tp) => typeName(tp).toUpperCase()).join(" / ") || "—", x + cw / 2, y + 254, cw - 20, 700, 18, MONO, 12);
+    ctx.fillStyle = C.text2; ctx.font = `600 20px ${MONO}`; ctx.fillStyle = C.muted; ctx.fillText(`#${pos ?? "—"} · ${points} pt${points === 1 ? "" : "s"}${titles ? ` · ${titles}🏆` : ""}`, x + cw / 2, y + 296);
+  });
+  footer(ctx, today());
+  return toBlob(cv);
+}
+export const trainersCaption = (list: TrainerTile[]) => [tr(`👥 *Os treinadores da Arena* (${list.length})`, `👥 *The Arena trainers* (${list.length})`), "",
+  ...[...list].sort((a, b) => (a.pos ?? 99) - (b.pos ?? 99)).map((x) => `${x.pos === 1 && x.points > 0 ? "👑" : "•"} ${x.t.name} · ${x.t.types.map((tp) => typeName(tp)).join("/") || "—"}${x.fav ? ` · ${tr("parceiro", "partner")} ${x.fav.name}` : ""} · ${x.points} pt${x.points === 1 ? "" : "s"}`),
+  "", link("/trainers")].join("\n");

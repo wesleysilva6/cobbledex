@@ -1,6 +1,6 @@
 // Imagem de prévia (1200×630) para links de torneio, treinador, ranking, confronto, time, hall, draft, estatísticas e bolão.
 import { ImageResponse } from "@vercel/og";
-import { sb, sortRanking, uuid, monName, medalLeaders, bolaoLeaders, usageTop, draftLineup, TYPE_PT, TYPE_COLOR, FORMAT_PT, STATUS_PT, type Trainer, type Tournament, type RankRow, type Match, type DraftRow } from "./_lib.js";
+import { sb, sortRanking, uuid, monName, medalLeaders, bolaoLeaders, usageTop, draftLineup, currentChallenge, TYPE_PT, TYPE_COLOR, FORMAT_PT, STATUS_PT, type Trainer, type Tournament, type RankRow, type Match, type DraftRow } from "./_lib.js";
 
 // Runtime Node (o pacote do @vercel/og passa do limite de 1 MB das funções de borda no plano Hobby).
 
@@ -186,6 +186,34 @@ async function bolaoCard() {
     lines.length ? lines : [h("div", { fontSize: 30, color: MUTED }, "Ninguém palpitou ainda.")]), GOLD);
 }
 
+function wheelCard(live: boolean) {
+  const cols = ["#ff5a4e", "#f7c548", "#2fc4a5", "#5aa3ff", "#a66bff", "#ff7eb6", "#ff9a4d", "#6fcf5a"];
+  const wheel = h("div", { width: 340, height: 340, borderRadius: 340, border: "10px solid #ffffff22", backgroundImage: `conic-gradient(${cols.map((c, i) => `${c} ${i * 45}deg ${(i + 1) * 45}deg`).join(", ")})`, alignItems: "center", justifyContent: "center", flexShrink: 0 },
+    h("div", { width: 70, height: 70, borderRadius: 70, background: BG, border: `6px solid ${TEXT}` }));
+  return frame(live ? "#ff5a4e" : GOLD, live ? "🔴 Ao vivo" : "Roleta", h("div", { alignItems: "center", gap: 56 }, wheel,
+    h("div", { flexDirection: "column", gap: 16 }, h("div", { fontSize: 76, fontWeight: 800, lineHeight: 1.05 }, live ? "Roleta ao vivo" : "Roleta"),
+      h("div", { fontSize: 32, color: MUTED, maxWidth: 600 }, live ? "Entra pra ver a roda girar junto com a turma." : "Pokémon, itens, elementos, naturezas, treinadores ou uma lista sua."))), "#a66bff");
+}
+
+async function challengesCard(origin: string) {
+  const c = await currentChallenge();
+  if (!c) return frame("#a66bff", "Desafios", h("div", { fontSize: 72, fontWeight: 800 }, "Desafios da semana"), GOLD);
+  const team = Array.isArray(c.params.team) ? (c.params.team as string[]).slice(0, 3) : c.params.mon ? [String(c.params.mon)] : [];
+  const tp = typeof c.params.type === "string" ? c.params.type : null;
+  const icons = await Promise.all(team.map((id) => monIcon(id, origin, 130)));
+  return frame(tp ? tc(tp) : "#a66bff", "🎯 Desafio da semana", h("div", { flexDirection: "column", gap: 18 },
+    h("div", { fontSize: c.title.length > 26 ? 60 : 78, fontWeight: 800, lineHeight: 1.05 }, c.title),
+    c.description ? h("div", { fontSize: 30, color: "#c3c7d2", maxWidth: 1050 }, c.description.length > 140 ? c.description.slice(0, 139) + "…" : c.description) : null,
+    h("div", { alignItems: "center", gap: 14 }, h("div", { padding: "8px 20px", borderRadius: 999, background: "#a66bff33", border: "2px solid #a66bff88", fontSize: 28, fontWeight: 700, color: "#e2d4ff" }, `+${c.points} pts`), tp ? typePill(tp, 28) : null, icons)), GOLD);
+}
+
+async function trainersCard() {
+  const ts = await sb<Trainer[]>("trainers?active=eq.true&select=id,name,photo_url,types,favorite_pokemon&order=name");
+  const shown = ts.slice(0, 12);
+  const avs = await Promise.all(shown.map(async (t) => h("div", { flexDirection: "column", alignItems: "center", gap: 6, width: 170 }, await avatar(t, 112), h("div", { fontSize: 24, fontWeight: 700 }, t.name))));
+  return frame("#2fc4a5", "Treinadores", h("div", { flexDirection: "column", gap: 20 }, h("div", { fontSize: 50, fontWeight: 800 }, `Os ${ts.length} treinadores da Arena`), h("div", { flexWrap: "wrap", gap: 10, rowGap: 14 }, avs)), "#5aa3ff");
+}
+
 export async function GET(req: Request) {
   const url = new URL(req.url);
   const p = url.searchParams;
@@ -200,6 +228,9 @@ export async function GET(req: Request) {
     else if (kind === "draft" && uuid(p.get("id"))) el = await draftCard(p.get("id")!, url.origin);
     else if (kind === "stats") el = await statsCard(url.origin);
     else if (kind === "bolao") el = await bolaoCard();
+    else if (kind === "wheel") el = wheelCard(p.get("live") === "1");
+    else if (kind === "challenges") el = await challengesCard(url.origin);
+    else if (kind === "trainers") el = await trainersCard();
     else if (kind === "team") el = await teamCard((p.get("m") || "").split(",").filter((x) => /^[a-z0-9_-]{1,40}$/.test(x)).slice(0, 6), url.origin);
   } catch { el = null; }
   if (!el) el = frame("#ff5a4e", "Guia do COBBLEVERSE", h("div", { flexDirection: "column", gap: 16 }, h("div", { fontSize: 84, fontWeight: 800 }, "CobbleDex"), h("div", { fontSize: 34, color: MUTED }, "Pokédex, spawns, estruturas, torneios e ranking dos treinadores.")), "#3fd0b2");

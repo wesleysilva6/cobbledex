@@ -15,6 +15,8 @@ import {
   LEGEND_LABELS, type WheelList, type Trainer,
 } from "../arena/api";
 import { WhoAmI, useMe } from "../arena/me";
+import { ShareBtn, slug } from "../arena/share";
+import { wheelResultImage, wheelResultCaption, wheelLiveImage, wheelLiveCaption } from "../arena/cards";
 
 type Mode = "pokemon" | "item" | "type" | "nature" | "trainer" | "custom";
 type Entry = { key: string; label: string; color: string; w?: number; img?: string; pixel?: boolean; round?: boolean; tp?: string; types?: string[]; sub?: string; link?: string };
@@ -169,6 +171,12 @@ export default function Wheel() {
   const [batch, setBatch] = useState<Entry[]>([]);
   const [hist, setHist] = useState<Hist[]>([]);
   const [liveInfo, setLiveInfo] = useState<string | null>(null);
+  /** de onde veio o último resultado (para a imagem de compartilhar) */
+  const [meta, setMeta] = useState<{ title: string; live: boolean; by?: string }>({ title: "", live: false });
+  const [lastLive, setLastLive] = useState<{ title: string; res: string } | null>(null);
+  const curTitle = () => (mode === "custom" && loaded ? loaded.name : modeName(mode));
+  /** convite da roleta ao vivo: o último sorteio ao vivo, ou o que está na tela agora */
+  const liveShare = () => ({ title: lastLive?.title || curTitle(), last: lastLive?.res });
   const rotRef = useRef(0);
   const busy = useRef(false); // trava contra clique duplo (o estado "spinning" só muda no próximo render)
   const queue = useRef<Promise<void>>(Promise.resolve());
@@ -276,7 +284,9 @@ export default function Wheel() {
       catch (x) { busy.current = false; myNonces.current.delete(nonce); toast((x as Error).message); return; }
       setLiveInfo(tr(`Você girou ao vivo: ${title}`, `You spun live: ${title}`));
     }
+    setMeta({ title: curTitle(), live, by: live ? (me ? peopleById[me.id]?.name : undefined) ?? (isAdmin ? "admin" : undefined) : undefined });
     const picked = await play(rounds, live);
+    if (live) setLastLive({ title: curTitle(), res: picked.map((e) => e.label).join(", ") });
     if (noRepeat) setRemoved((r) => ({ ...r, [mode]: [...(r[mode] || []), ...picked.map((e) => e.key)] }));
   }
 
@@ -291,6 +301,7 @@ export default function Wheel() {
       if (!alive || !s) return;
       const rs = (Array.isArray(s.rounds) ? s.rounds : []) as Round[];
       const res = rs.map((r) => r.entries?.[r.win]?.label).filter(Boolean).join(", ");
+      if (res) setLastLive({ title: s.title || "", res });
       if (res) setLiveInfo(tr(`Último sorteio ao vivo (${new Date(s.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}): ${s.title || ""} → ${res}`, `Last live draw (${new Date(s.created_at).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}): ${s.title || ""} → ${res}`));
     }).catch(() => {});
     const ch = supabase.channel(`wheel-live:${Math.random().toString(36).slice(2)}`)
@@ -301,7 +312,8 @@ export default function Wheel() {
         if (!rs.length || (rs[0].nonce && myNonces.current.has(rs[0].nonce))) return;
         const who = row.by_trainer ? peopleRef.current[row.by_trainer]?.name : null;
         setLiveInfo(tr(`${who || (row.by_admin ? "O admin" : "Alguém")} está girando: ${row.title || ""}`, `${who || (row.by_admin ? "The admin" : "Someone")} is spinning: ${row.title || ""}`));
-        queue.current = queue.current.then(() => play(rs, true).then(() => undefined));
+        queue.current = queue.current.then(() => { setMeta({ title: row.title || "", live: true, by: who || (row.by_admin ? "admin" : undefined) }); return play(rs, true); })
+          .then((picked) => { setLastLive({ title: row.title || "", res: picked.map((e) => e.label).join(", ") }); });
       })
       .subscribe();
     return () => { alive = false; supabase.removeChannel(ch); };
@@ -350,7 +362,9 @@ export default function Wheel() {
       {live && <section className="card wheel-live">
         <div className="wl-head"><span className="live-dot" /><b>{tr("Roleta ao vivo", "Live wheel")}</b>
           <small className="muted">{tr("Todo mundo com esta página aberta vê a mesma roda girar e o mesmo resultado. Mande o link:", "Everyone with this page open sees the same spin and result. Share the link:")}</small>
-          <button className="btn ghost sm" onClick={() => copyText(`${location.origin}/wheel?live=1`)}><Ic n="copy" /> {tr("Copiar link", "Copy link")}</button></div>
+          <button className="btn ghost sm" onClick={() => copyText(`${location.origin}/wheel?live=1`)}><Ic n="copy" /> {tr("Copiar link", "Copy link")}</button>
+          <ShareBtn className="btn sm" label={tr("Chamar a turma", "Invite everyone")} title={tr("Compartilhar a roleta ao vivo", "Share the live wheel")} filename="roleta-ao-vivo.png"
+            render={() => wheelLiveImage(liveShare())} caption={() => wheelLiveCaption(liveShare())} /></div>
         {liveInfo && <p className="wl-info"><Ic n="info" /> {liveInfo}</p>}
         {!isAdmin && people.data && <WhoAmI trainers={people.data} hint={tr("Qualquer um assiste. Para girar ao vivo, entre com seu PIN.", "Anyone can watch. To spin live, sign in with your PIN.")} />}
       </section>}
@@ -383,6 +397,9 @@ export default function Wheel() {
             <section className="card wheel-result" aria-live="polite">
               <div className="card-title"><Ic n="sparkles" /><h2>{tr("Resultado", "Result")}</h2><span className="spacer" />
                 {batch.length > 0 && !spinning && <button className="btn ghost sm" onClick={() => copyText(batch.map((e) => e.label).join(", "))}><Ic n="copy" /> {tr("Copiar", "Copy")}</button>}
+                {batch.length > 0 && !spinning && <ShareBtn className="btn sm" title={tr("Compartilhar resultado", "Share result")} filename={`roleta-${slug(batch.map((e) => e.label).join("-")).slice(0, 60)}.png`}
+                  render={() => wheelResultImage({ title: meta.title || modeName(mode), items: batch, live: meta.live, by: meta.by })}
+                  caption={() => wheelResultCaption({ title: meta.title || modeName(mode), items: batch, live: meta.live, by: meta.by })} />}
               </div>
               {!batch.length
                 ? <p className="muted">{spinning ? tr("Girando…", "Spinning…") : tr("Gire a roleta para sortear.", "Spin the wheel to draw.")}</p>

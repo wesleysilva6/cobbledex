@@ -50,6 +50,14 @@ export async function usageTop(n = 6) {
 /** Escalados de cada lado no draft. */
 export const draftLineup = (d: DraftRow, side: string) => d.actions.filter((x) => x.k === "pick" && x.m && x.t === side).map((x) => x.m!);
 
+export type ChallengeRow = { id: string; title: string; description: string | null; points: number; starts_on: string; ends_on: string | null; params: Record<string, unknown> };
+/** Desafio valendo agora (o mais recente ainda aberto). */
+export async function currentChallenge() {
+  const today = new Date().toISOString().slice(0, 10);
+  const rows = await sb<ChallengeRow[]>(`challenges?or=(ends_on.is.null,ends_on.gte.${today})&order=starts_on.desc&limit=1&select=id,title,description,points,starts_on,ends_on,params`);
+  return rows[0] ?? null;
+}
+
 export const sortRanking = (rows: RankRow[]) => [...rows].sort((a, b) => b.points - a.points || b.titles - a.titles || b.runner_ups - a.runner_ups || b.wins - a.wins || a.losses - b.losses || a.name.localeCompare(b.name));
 
 export const TYPE_PT: Record<string, string> = {
