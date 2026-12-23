@@ -114,7 +114,7 @@ function Notifications({ onDone }: { onDone: () => void }) {
 /** Baixa tudo da Arena num JSON (para guardar uma cópia). */
 async function downloadBackup() {
   const sb = await loadClient();
-  const tables = ["seasons", "trainers", "tournaments", "tournament_participants", "matches", "challenges", "challenge_completions", "predictions", "wheel_lists"] as const;
+  const tables = ["seasons", "trainers", "tournaments", "tournament_participants", "matches", "challenges", "challenge_completions", "predictions", "wheel_lists", "drafts"] as const;
   const out: Record<string, unknown> = { app: "CobbleDex Arena", exported_at: new Date().toISOString() };
   for (const t of tables) {
     const { data, error } = await sb.from(t).select("*");

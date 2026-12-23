@@ -6,7 +6,7 @@ import {
   sortRanking, buildLeague, bracketFromSlots, seededSlots, buildBracket, drawGroups, knockoutSlots, usesRepechage, buildOpening,
   repechagePlan, avoidRematches, bracketEditError, shuffle, standings,
   type Trainer, type Tournament, type Season, type Match, type Participant, type Participation, type RankRow, type NewMatch, type BracketEdit,
-  type Challenge, type Completion, type Prediction, type WheelList,
+  type Challenge, type Completion, type Prediction, type WheelList, type Draft,
 } from "./logic";
 export * from "./logic";
 export { supabase };
@@ -101,6 +101,20 @@ export function pinMessage(code: string) {
     not_owner: ["Só quem criou a lista pode mudar ela.", "Only the list's creator can change it."],
     bad_name: ["Dê um nome à lista (até 60 letras).", "Name the list (up to 60 characters)."],
     bad_items: ["A lista precisa ter de 1 a 200 opções.", "The list needs 1 to 200 options."],
+    no_tournament: ["Torneio não encontrado.", "Tournament not found."],
+    teams_closed: ["O envio de times está fechado: o torneio já começou ou o admin cadastra os times.", "Team submission is closed: the tournament has started or the admin records the teams."],
+    not_in: ["Você não está inscrito neste torneio.", "You're not signed up for this tournament."],
+    bad_team: ["Time inválido: até 6 Pokémon, sem repetir.", "Invalid team: up to 6 Pokémon, no duplicates."],
+    banned: ["Esse Pokémon é proibido neste torneio.", "That Pokémon is banned in this tournament."],
+    no_draft: ["O draft dessa partida ainda não começou.", "This match's draft hasn't started."],
+    draft_closed: ["O draft dessa partida está fechado.", "This match's draft is closed."],
+    not_player: ["Só quem joga a partida (ou o admin) pode começar o draft.", "Only the match's players (or the admin) can start the draft."],
+    not_turn: ["Não é a sua vez.", "It's not your turn."],
+    taken: ["Esse Pokémon já foi banido ou escolhido.", "That Pokémon was already banned or picked."],
+    bad_mon: ["Esse Pokémon não está disponível nesta ação.", "That Pokémon isn't available for this action."],
+    no_team: ["Os dois treinadores precisam ter o time cadastrado para o draft.", "Both trainers need a recorded team for the draft."],
+    small_team: ["Algum time é pequeno demais para essa quantidade de bans e escolhas.", "A team is too small for that many bans and picks."],
+    bad_config: ["O torneio está com o draft sem nenhuma ação. Ajuste na edição do torneio.", "The tournament's draft has no actions. Fix it in the tournament settings."],
   };
   return tr(...(M[code] || [code, code]));
 }
@@ -112,6 +126,19 @@ async function withPin(fn: string, args: Record<string, unknown>) {
 export const trainersWithPin = () => q<string[]>(supabase.rpc("trainers_with_pin"));
 export const verifyPin = (trainer: string, pin: string) => withPin("verify_pin", { p_trainer: trainer, p_pin: pin });
 export const adminSetPin = (trainer: string, pin: string) => q(supabase.rpc("admin_set_pin", { p_trainer: trainer, p_pin: pin }));
+
+// ------------------------------------------------------------------ time enviado pelo treinador
+export const submitTeam = (trainer: string, pin: string, tid: string, team: string[]) => withPin("submit_team", { p_trainer: trainer, p_pin: pin, p_tournament: tid, p_team: team.slice(0, 6) });
+
+// ------------------------------------------------------------------ draft
+export const getMatch = (id: string) => q<Match>(supabase.from("matches").select("*").eq("id", id).single());
+export const listDrafts = (tid: string) => q<Draft[]>(supabase.from("drafts").select("*").eq("tournament_id", tid));
+export const getDraft = (matchId: string) => q<Draft[]>(supabase.from("drafts").select("*").eq("match_id", matchId)).then((r) => r[0] ?? null);
+/** Admin começa sem PIN (trainer null); o treinador da partida começa com o PIN. */
+export const draftStart = (trainer: string | null, pin: string, matchId: string) => withPin("draft_start", { p_trainer: trainer, p_pin: pin, p_match: matchId });
+export const draftAct = (trainer: string | null, pin: string, matchId: string, mon: string) => withPin("draft_act", { p_trainer: trainer, p_pin: pin, p_match: matchId, p_mon: mon });
+export const draftUndo = (d: Draft) => q(supabase.from("drafts").update({ actions: d.actions.slice(0, -1), status: "open", updated_at: new Date().toISOString() }).eq("match_id", d.match_id).select());
+export const draftReset = (matchId: string) => q(supabase.from("drafts").delete().eq("match_id", matchId).select());
 
 // ------------------------------------------------------------------ bolão
 export const listPredictions = () => q<Prediction[]>(supabase.from("predictions").select("*"));
@@ -204,9 +231,10 @@ export async function saveBracket(t: Tournament, e: BracketEdit, slots: (string 
 
 // ------------------------------------------------------------------ escrita (admin)
 /** Grava o resultado de uma partida e, no mata-mata, leva o vencedor (e o perdedor da semi) adiante. */
-export async function setResult(t: Tournament, all: Match[], m: Match, aScore: number, bScore: number, winner: string | null) {
-  await q(supabase.from("matches").update({ a_score: aScore, b_score: bScore, winner_id: winner, played_at: winner ? new Date().toISOString() : null }).eq("id", m.id).select());
-  const matches = all.map((x) => (x.id === m.id ? { ...x, a_score: aScore, b_score: bScore, winner_id: winner } : x));
+export async function setResult(t: Tournament, all: Match[], m: Match, aScore: number, bScore: number, winner: string | null, walkover = false) {
+  const wo = !!winner && walkover;
+  await q(supabase.from("matches").update({ a_score: aScore, b_score: bScore, winner_id: winner, walkover: wo, played_at: winner ? new Date().toISOString() : null }).eq("id", m.id).select());
+  const matches = all.map((x) => (x.id === m.id ? { ...x, a_score: aScore, b_score: bScore, winner_id: winner, walkover: wo } : x));
   if (m.stage === "rep") await syncRepechage(t.id);
   else if (m.stage !== "group" && t.format !== "league") await propagate(matches.filter((x) => x.stage === m.stage), { ...m, winner_id: winner });
   await refreshPodium(t.id);
@@ -223,7 +251,7 @@ async function propagate(all: Match[], m: Match) {
   for (const [nx, side, who] of moves) {
     if (!nx || nx[side] === who) continue;
     // mudou quem avança: a partida seguinte volta a ficar sem resultado
-    const patch = { [side]: who, a_score: 0, b_score: 0, winner_id: null, played_at: null } as Partial<Match>;
+    const patch = { [side]: who, a_score: 0, b_score: 0, winner_id: null, walkover: false, played_at: null } as Partial<Match>;
     await q(supabase.from("matches").update(patch).eq("id", nx.id).select());
     const upd = { ...nx, ...patch } as Match;
     Object.assign(nx, upd);

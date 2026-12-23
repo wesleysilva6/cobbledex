@@ -97,7 +97,7 @@ export default function Versus() {
             const sx = m.a_id === aId ? m.a_score : m.b_score, sy = m.a_id === aId ? m.b_score : m.a_score;
             return <li key={m.id}><Link to={`/tournament/${m.tournament_id}`}>
               <span className={`wl ${m.winner_id === aId ? "w" : "l"}`}>{m.winner_id === aId ? "A" : "B"}</span>
-              <span><b>{w?.name} {tr("venceu", "won")}{t && t.best_of > 1 ? ` · ${sx}–${sy}` : ""}</b><small className="muted">{t?.name}{STAGE[m.stage]?.[0] ? ` · ${tr(STAGE[m.stage][0], STAGE[m.stage][1])}` : ""}{m.played_at ? ` · ${new Date(m.played_at).toLocaleDateString(locale)}` : ""}</small></span>
+              <span><b>{w?.name} {tr("venceu", "won")}{m.walkover ? tr(" por W.O.", " by walkover") : t && t.best_of > 1 ? ` · ${sx}–${sy}` : ""}</b><small className="muted">{t?.name}{STAGE[m.stage]?.[0] ? ` · ${tr(STAGE[m.stage][0], STAGE[m.stage][1])}` : ""}{m.played_at ? ` · ${new Date(m.played_at).toLocaleDateString(locale)}` : ""}</small></span>
             </Link></li>;
           })}</ul> : <p className="muted">{tr("Nenhuma partida entre os dois ainda.", "No matches between them yet.")}</p>}
         </section>

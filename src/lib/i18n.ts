@@ -55,6 +55,7 @@ const D: Record<string, [string, string]> = {
   col_progress: ["Capturados", "Caught"],
   n_bolao: ["Bolão", "Predictions"],
   n_stats: ["Estatísticas", "Stats"],
+  n_hall: ["Hall da Fama", "Hall of Fame"],
   n_items: ["Itens", "Items"],
   n_berries: ["Frutas", "Berries"],
   n_fossils: ["Fósseis", "Fossils"],

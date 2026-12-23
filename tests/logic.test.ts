@@ -2,16 +2,17 @@ import { describe, expect, it } from "vitest";
 import {
   seedOrder, buildBracket, buildLeague, standings, repechagePlan, repechageCounts, repBracketSize, usesRepechage, buildOpening,
   avoidRematches, knockoutSlots, bracketEditError, teamIssues, usageCounts, rivalries, nemesis, victim, predictionTable, typeWinRates,
-  drawGroups, type Match, type Tournament, type Participant, type BracketEdit, type RuleMon,
+  drawGroups, draftSteps, draftView, winStreaks, medalTable, perfectRuns, leaders, opponents,
+  type Match, type Tournament, type Participant, type BracketEdit, type RuleMon, type DraftAction,
 } from "../src/arena/logic";
 
 let seq = 0;
 /** Partida decidida (ou não, sem vencedor). */
 function mk(a: string, b: string, winner: string | null, extra: Partial<Match> = {}): Match {
   const aw = winner === a, bw = winner === b;
-  return { id: `m${++seq}`, tournament_id: "t", round: 1, slot: 0, a_id: a, b_id: b, a_score: aw ? 1 : 0, b_score: bw ? 1 : 0, winner_id: winner, is_bye: false, played_at: null, stage: "main", group_no: 0, scheduled_at: null, reminded: false, ...extra };
+  return { id: `m${++seq}`, tournament_id: "t", round: 1, slot: 0, a_id: a, b_id: b, a_score: aw ? 1 : 0, b_score: bw ? 1 : 0, winner_id: winner, is_bye: false, played_at: null, stage: "main", group_no: 0, scheduled_at: null, reminded: false, walkover: false, ...extra };
 }
-const asMatches = (ms: Omit<Match, "id" | "played_at" | "scheduled_at" | "reminded">[]) => ms.map((m, i) => ({ ...m, id: `n${i}`, played_at: null, scheduled_at: null, reminded: false }) as Match);
+const asMatches = (ms: Omit<Match, "id" | "played_at" | "scheduled_at" | "reminded" | "walkover">[]) => ms.map((m, i) => ({ ...m, id: `n${i}`, played_at: null, scheduled_at: null, reminded: false, walkover: false }) as Match);
 
 describe("chaveamento", () => {
   it("ordem de sementes: 1 só pega 2 na final", () => {
@@ -196,5 +197,89 @@ describe("bolão", () => {
       { id: "x", hits: 2, total: 2, pending: 1 },
       { id: "y", hits: 1, total: 2, pending: 0 },
     ]);
+  });
+});
+
+describe("W.O.", () => {
+  it("vale como vitória no confronto, mas fica fora das rivalidades e do carrasco", () => {
+    const ms = [mk("A", "B", "A"), mk("A", "B", "B", { walkover: true })];
+    expect(rivalries(ms)[0]).toMatchObject({ total: 1 });
+    expect(opponents("A", ms)).toEqual([{ id: "B", wins: 1, losses: 0 }]);
+    expect(nemesis("A", ms)).toBeNull();
+  });
+  it("anula os palpites do bolão da partida", () => {
+    const m1 = mk("A", "B", "A"), m2 = mk("A", "B", "B", { walkover: true });
+    const preds = [{ match_id: m1.id, trainer_id: "X", pick: "A" }, { match_id: m2.id, trainer_id: "X", pick: "A" }];
+    expect(predictionTable(preds, [m1, m2])).toEqual([{ id: "X", hits: 1, total: 1, pending: 0 }]);
+  });
+  it("conta na sequência de vitórias", () => {
+    const ms = [mk("A", "B", "A", { played_at: "2026-01-01" }), mk("A", "C", "A", { played_at: "2026-01-02", walkover: true })];
+    expect(winStreaks(ms)[0]).toMatchObject({ id: "A", best: 2, current: 2 });
+  });
+});
+
+describe("draft", () => {
+  it("monta a ordem igual ao banco: bans alternados e picks em cobra no modo livre", () => {
+    const fmt = (m: "team" | "open", b: number, p: number) => draftSteps(m, b, p).map((x) => x.s + x.k).join(",");
+    expect(fmt("open", 1, 3)).toBe("aban,bban,apick,bpick,bpick,apick,apick,bpick"); // mesmo resultado do private.draft_steps
+    expect(fmt("team", 2, 1)).toBe("aban,bban,aban,bban,apick,bpick");
+    expect(draftSteps("team", 0, 0)).toEqual([]);
+  });
+  it("modo time só com bans: cada um leva o time menos o que o outro baniu", () => {
+    const d = { mode: "team" as const, steps: draftSteps("team", 1, 0), actions: [{ s: "a", k: "ban", m: "x2", t: "b" }] as DraftAction[] };
+    const v = draftView(d, { a: ["a1", "a2"], b: ["x1", "x2"] });
+    expect(v.next).toEqual({ s: "b", k: "ban" });
+    expect(v.target).toBe("a");
+    expect(v.pool).toEqual(["a1", "a2"]);
+    expect(v.lineup).toEqual({ a: ["a1", "a2"], b: ["x1"] });
+  });
+  it("modo time com escolhas: o banido sai do pool do próprio dono", () => {
+    const acts: DraftAction[] = [{ s: "a", k: "ban", m: "x1", t: "b" }, { s: "b", k: "ban", m: "a1", t: "a" }];
+    const v = draftView({ mode: "team", steps: draftSteps("team", 1, 2), actions: acts }, { a: ["a1", "a2", "a3"], b: ["x1", "x2", "x3"] });
+    expect(v.next).toEqual({ s: "a", k: "pick" });
+    expect(v.pool).toEqual(["a2", "a3"]);
+    expect(v.lineup).toEqual({ a: [], b: [] });
+  });
+  it("modo livre: o que um pega ninguém mais pega", () => {
+    const acts: DraftAction[] = [{ s: "a", k: "ban", m: "p1", t: "a" }, { s: "b", k: "ban", m: "p2", t: "b" }, { s: "a", k: "pick", m: "p3", t: "a" }];
+    const v = draftView({ mode: "open", steps: draftSteps("open", 1, 2), actions: acts }, { a: [], b: [] });
+    expect(v.pool).toBeNull();
+    expect([...v.taken.b].sort()).toEqual(["p1", "p2", "p3"]);
+    expect(v.lineup).toEqual({ a: ["p3"], b: [] });
+    expect(v.next).toEqual({ s: "b", k: "pick" });
+  });
+  it("draft completo não tem próxima ação", () => {
+    const acts: DraftAction[] = [{ s: "a", k: "ban", m: "x1", t: "b" }, { s: "b", k: "ban", m: "a1", t: "a" }];
+    const v = draftView({ mode: "team", steps: draftSteps("team", 1, 0), actions: acts }, { a: ["a1", "a2"], b: ["x1", "x2"] });
+    expect(v.next).toBeNull();
+    expect(v.pool).toBeNull();
+  });
+});
+
+describe("hall da fama", () => {
+  it("sequência de vitórias: guarda a maior e a atual", () => {
+    const d = (n: number) => `2026-01-${String(n).padStart(2, "0")}`;
+    const ms = [mk("A", "B", "A", { played_at: d(1) }), mk("A", "C", "A", { played_at: d(2) }), mk("A", "B", "A", { played_at: d(3) }), mk("A", "C", "C", { played_at: d(4) }), mk("A", "B", "A", { played_at: d(5) })];
+    const a = winStreaks(ms).find((s) => s.id === "A")!;
+    expect(a).toMatchObject({ best: 3, current: 1, from: d(1), to: d(3) });
+    expect(winStreaks(ms).find((s) => s.id === "C")).toMatchObject({ best: 1, current: 1 });
+  });
+  it("quadro de medalhas: temporada pesa mais que ouro; torneios não encerrados não contam", () => {
+    const tours = [
+      { status: "finished" as const, winner_id: "A", runner_up_id: "B", third_id: "C" },
+      { status: "finished" as const, winner_id: "A", runner_up_id: "C", third_id: null },
+      { status: "running" as const, winner_id: "B", runner_up_id: null, third_id: null },
+    ];
+    const seasons = [{ champion_id: "C", ends_on: "2026-01-01" }, { champion_id: "B", ends_on: null }];
+    expect(medalTable(tours, seasons).map((r) => [r.id, r.seasons, r.gold, r.silver, r.bronze])).toEqual([["C", 1, 0, 1, 1], ["A", 0, 2, 0, 0], ["B", 0, 0, 1, 0]]);
+  });
+  it("campanha perfeita: campeão sem nenhuma derrota no torneio", () => {
+    const ms = [mk("A", "B", "A", { tournament_id: "t1" }), mk("A", "C", "A", { tournament_id: "t1" }), mk("B", "C", "C", { tournament_id: "t2" }), mk("B", "C", "B", { tournament_id: "t2" })];
+    const tours = [{ id: "t1", name: "T1", status: "finished" as const, winner_id: "A" }, { id: "t2", name: "T2", status: "finished" as const, winner_id: "B" }];
+    expect(perfectRuns(tours, ms)).toEqual([{ tournament: "t1", name: "T1", id: "A" }]);
+  });
+  it("líderes: empates juntos e nada quando todos têm 0", () => {
+    expect(leaders([{ v: 2 }, { v: 5 }, { v: 5 }], (r) => r.v)).toEqual({ value: 5, rows: [{ v: 5 }, { v: 5 }] });
+    expect(leaders([{ v: 0 }], (r) => r.v)).toBeNull();
   });
 });

@@ -652,7 +652,7 @@ a.wr-item:hover { border-color: var(--gold); }
 /* quem é você */
 .whoami { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 10px 14px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); margin-bottom: 18px; }
 .whoami > svg { width: 18px; height: 18px; color: var(--muted); }
-.whoami > span { display: flex; flex-direction: column; line-height: 1.2; flex: 1; min-width: 160px; }
+.whoami > span:not(.avatar) { display: flex; flex-direction: column; line-height: 1.2; flex: 1; min-width: 160px; }
 .whoami > span small { color: var(--muted); font-size: .72rem; }
 .whoami > span.muted { font-size: .88rem; }
 
@@ -844,3 +844,90 @@ a.up-item:hover { border-color: var(--line-2); color: var(--text); }
   .rival-grid, .bolao-grid, .ch-grid, .upcoming { grid-template-columns: 1fr; }
 }
 .empty .btn svg { width: 16px; height: 16px; opacity: 1; margin: 0; }
+
+/* ================================================================== Arena 5: W.O., draft, hall da fama */
+.mb-score.mb-wo { font-size: .62rem; letter-spacing: .04em; color: var(--gold); }
+.mb-draft { display: inline-flex; align-items: center; gap: 4px; margin: 0 10px 7px; padding: 2px 8px; border-radius: 999px; font: 700 .64rem var(--mono); text-transform: uppercase; letter-spacing: .05em; color: var(--text-2); background: var(--bg-2); border: 1px solid var(--line); }
+.mb-draft svg { width: 12px; height: 12px; }
+.mb-draft:hover { border-color: var(--line-2); color: var(--text); }
+.mb-draft.open { color: var(--accent); border-color: #ff5a4e55; }
+.mb-draft.done { color: var(--teal); border-color: #3fd0b244; }
+.rf-wo, .rf-draft { display: flex; flex-direction: column; gap: 6px; padding: 12px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); }
+.rf-wo small, .rf-draft small { font-size: .76rem; }
+.rf-draft { flex-direction: row; align-items: center; flex-wrap: wrap; gap: 10px; }
+
+/* draft */
+.dr-steps { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 14px; }
+.dr-step { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 2px; width: 58px; height: 62px; border-radius: 12px; background: var(--panel); border: 1px solid var(--line); }
+.dr-step small { font: 700 .58rem var(--mono); text-transform: uppercase; letter-spacing: .06em; color: var(--muted); }
+.dr-step i { font: 700 .9rem var(--mono); font-style: normal; color: var(--line-2); }
+.dr-step img { width: 36px; height: 36px; object-fit: contain; }
+.dr-step.ban.done img { filter: grayscale(1); opacity: .6; }
+.dr-step.ban small { color: #ff9a90; }
+.dr-step.cur { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset, 0 0 22px -8px var(--accent); }
+.dr-board { display: grid; grid-template-columns: 1fr 220px 1fr; gap: 14px; align-items: start; }
+.dr-side { display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); transition: border-color .2s, box-shadow .2s; }
+.dr-side.turn { border-color: #ff5a4e88; box-shadow: 0 0 34px -14px var(--accent); }
+.dr-who { display: flex; align-items: center; gap: 12px; }
+.dr-who > div { display: flex; flex-direction: column; flex: 1; min-width: 0; }
+.dr-who small { font: 700 .66rem var(--mono); color: var(--muted); }
+.dr-who b { font-size: 1.1rem; }
+.dr-label { font: 700 .66rem var(--mono); text-transform: uppercase; letter-spacing: .1em; color: var(--muted); }
+.dr-mons { display: flex; flex-wrap: wrap; gap: 6px; }
+.dr-mon { display: flex; flex-direction: column; align-items: center; gap: 2px; width: 70px; padding: 6px 4px; border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line); text-align: center; }
+.dr-mon img { width: 44px; height: 44px; object-fit: contain; }
+.dr-mon small { font-size: .68rem; line-height: 1.2; color: var(--text-2); overflow-wrap: anywhere; }
+.dr-mons.banned .dr-mon { opacity: .55; }
+.dr-mons.banned img { filter: grayscale(1); }
+.dr-mid { display: flex; flex-direction: column; gap: 10px; position: sticky; top: 80px; }
+.dr-status { display: flex; flex-direction: column; align-items: center; gap: 8px; padding: 18px 12px; border-radius: 16px; background: var(--panel); border: 1px solid var(--line); text-align: center; }
+.dr-status > svg { width: 26px; height: 26px; color: var(--teal); }
+.dr-status b { font-size: 1.05rem; }
+.dr-status small { font: 600 .72rem var(--mono); color: var(--muted); }
+.dr-status.mine { border-color: var(--accent); background: linear-gradient(160deg, #ff5a4e1f, var(--panel) 70%); }
+.dr-status.ok { border-color: #3fd0b255; }
+.dr-admin { display: flex; gap: 6px; justify-content: center; flex-wrap: wrap; }
+.dr-pool { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
+.dr-cand { display: flex; flex-direction: column; align-items: center; gap: 2px; padding: 8px 4px; border-radius: 12px; background: var(--bg-2); border: 1px solid var(--line); color: var(--text); font: inherit; cursor: pointer; transition: border-color .15s, transform .15s var(--ease); }
+.dr-cand img { width: 48px; height: 48px; object-fit: contain; }
+.dr-cand b { font-size: .78rem; text-align: center; }
+.dr-cand small { font: 600 .62rem var(--mono); color: var(--muted); }
+.dr-cand:not(:disabled):hover { border-color: var(--line-2); transform: translateY(-1px); }
+.dr-cand:disabled { cursor: default; }
+.dr-cand.on { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) inset; }
+
+/* hall da fama */
+.hall-seasons { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: 12px; }
+.hs-card { --c1: var(--gold); position: relative; display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 14px 18px; border-radius: 18px; text-align: center; border: 1px solid #f7c54840; background: radial-gradient(240px 140px at 50% 0%, #f7c54822, transparent 70%), radial-gradient(240px 120px at 50% 100%, color-mix(in srgb, var(--c1) 20%, transparent), transparent 70%), var(--panel); transition: transform .25s var(--ease), border-color .25s; }
+.hs-card:hover { transform: translateY(-2px); border-color: #f7c54888; }
+.hs-card b { font-size: 1.1rem; }
+.hs-card small { font-size: .78rem; }
+.hs-card.live { border-color: #ff5a4e44; background: radial-gradient(240px 140px at 50% 0%, #ff5a4e1a, transparent 70%), var(--panel); }
+.hs-card.live { padding-top: 46px; }
+.hs-card .chip { position: absolute; top: 12px; left: 50%; translate: -50% 0; white-space: nowrap; }
+.hs-crown { position: absolute; top: 8px; color: var(--gold); filter: drop-shadow(0 4px 10px #f7c54899); }
+.hs-crown svg { width: 20px; height: 20px; }
+.hall-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 12px; }
+.hg-card { --c1: var(--gold); display: flex; flex-direction: column; gap: 10px; padding: 16px; border-radius: 16px; border: 1px solid var(--line); background: linear-gradient(160deg, color-mix(in srgb, var(--c1) 12%, transparent), var(--panel) 55%); transition: transform .25s var(--ease), border-color .25s; }
+.hg-card:hover { transform: translateY(-2px); border-color: var(--line-2); }
+.hg-top { display: flex; align-items: center; gap: 12px; }
+.hg-top > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.hg-top small { font: 600 .7rem var(--mono); color: var(--muted); }
+.hg-top h3 { margin: 0; font-size: 1rem; }
+.hg-top b { display: inline-flex; align-items: center; gap: 5px; color: var(--gold); font-size: .9rem; }
+.hg-top b svg { width: 14px; height: 14px; }
+.hg-podium { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; font-size: .82rem; color: var(--text-2); }
+.medal-table td.num, .medal-table th.num { text-align: center; }
+.hall-records { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.hr-card { display: flex; flex-direction: column; gap: 8px; padding: 16px; border-radius: 14px; background: var(--panel); border: 1px solid var(--line); }
+.hr-head { display: flex; align-items: center; gap: 7px; color: var(--muted); }
+.hr-head svg { width: 16px; height: 16px; color: var(--gold); }
+.hr-head small { font: 700 .68rem var(--mono); text-transform: uppercase; letter-spacing: .08em; }
+.hr-value { font: 800 1.35rem var(--mono); color: var(--text); }
+.hr-who { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.hr-note { font-size: .76rem; }
+
+@media (max-width: 860px) {
+  .dr-board { grid-template-columns: 1fr; }
+  .dr-mid { position: static; order: -1; }
+}

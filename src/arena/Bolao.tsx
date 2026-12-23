@@ -69,7 +69,7 @@ export default function Bolao() {
             return <li key={m.id}><Link to={`/tournament/${m.tournament_id}`}>
               <Avatar t={byId[m.winner_id!]} size={30} />
               <span><b>{byId[m.winner_id!]?.name} {tr("venceu", "beat")} {byId[loser || ""]?.name}</b>
-                <small className="muted">{tourById[m.tournament_id]?.name} · {hit.length ? tr(`acertaram: ${hit.map((p) => byId[p.trainer_id]?.name).join(", ")}`, `got it right: ${hit.map((p) => byId[p.trainer_id]?.name).join(", ")}`) : tr("ninguém acertou", "nobody got it right")}</small></span>
+                <small className="muted">{tourById[m.tournament_id]?.name} · {m.walkover ? tr("W.O.: palpites anulados", "walkover: predictions voided") : hit.length ? tr(`acertaram: ${hit.map((p) => byId[p.trainer_id]?.name).join(", ")}`, `got it right: ${hit.map((p) => byId[p.trainer_id]?.name).join(", ")}`) : tr("ninguém acertou", "nobody got it right")}</small></span>
             </Link></li>;
           })}</ul> : <p className="muted">{tr("Os resultados com palpites aparecem aqui.", "Results with predictions show up here.")}</p>}
         </section>

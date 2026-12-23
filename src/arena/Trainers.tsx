@@ -143,7 +143,7 @@ export function TrainerPage() {
             const won = m.winner_id === t.id;
             const opp = byId[(m.a_id === t.id ? m.b_id : m.a_id) || ""];
             const my = m.a_id === t.id ? m.a_score : m.b_score, their = m.a_id === t.id ? m.b_score : m.a_score;
-            return <li key={m.id}><Link to={opp ? `/versus?a=${t.id}&b=${opp.id}` : `/tournament/${m.tournament_id}`}><span className={`wl ${won ? "w" : "l"}`}>{won ? "V" : "D"}</span><span><b>{tr("contra", "vs")} {opp?.name || "?"}</b><small className="muted">{tourById[m.tournament_id]?.name} · {my}–{their}{m.played_at ? ` · ${new Date(m.played_at).toLocaleDateString(locale)}` : ""}</small></span></Link></li>;
+            return <li key={m.id}><Link to={opp ? `/versus?a=${t.id}&b=${opp.id}` : `/tournament/${m.tournament_id}`}><span className={`wl ${won ? "w" : "l"}`}>{won ? "V" : "D"}</span><span><b>{tr("contra", "vs")} {opp?.name || "?"}</b><small className="muted">{tourById[m.tournament_id]?.name} · {m.walkover ? "W.O." : `${my}–${their}`}{m.played_at ? ` · ${new Date(m.played_at).toLocaleDateString(locale)}` : ""}</small></span></Link></li>;
           })}</ul> : <p className="muted">{tr("Nenhuma partida registrada.", "No matches recorded.")}</p>}
         </section>
       </div>

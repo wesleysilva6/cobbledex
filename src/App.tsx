@@ -41,6 +41,8 @@ const Wheel = lazy(() => import("./pages/Wheel"));
 const Challenges = lazy(() => import("./arena/Challenges"));
 const Bolao = lazy(() => import("./arena/Bolao"));
 const Stats = lazy(() => import("./arena/Stats"));
+const Hall = lazy(() => import("./arena/Hall"));
+const DraftPage = lazy(() => import("./arena/Draft"));
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
 const Admin = lazy(() => import("./arena/Admin"));
 
@@ -162,6 +164,8 @@ export default function App() {
           <Route path="/challenges" element={<Challenges />} />
           <Route path="/bolao" element={<Bolao />} />
           <Route path="/stats" element={<Stats />} />
+          <Route path="/hall" element={<Hall />} />
+          <Route path="/draft/:id" element={<DraftPage />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

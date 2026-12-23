@@ -17,12 +17,18 @@ export type Tournament = {
   winner_id: string | null; runner_up_id: string | null; third_id: string | null; created_at: string; finished_at: string | null;
   season_id: string | null;
   banned_pokemon: string[]; ban_legends: boolean; allowed_gens: number[];
+  /** treinadores enviam o próprio time com o PIN enquanto o torneio está em inscrições */
+  self_teams: boolean;
+  /** draft antes de cada partida: "team" (bane do time do outro) ou "open" (escolhe de todos); null = sem draft */
+  draft_mode: DraftMode | null; draft_bans: number; draft_picks: number;
 };
 export type Season = { id: string; name: string; starts_on: string; ends_on: string | null; champion_id: string | null; created_at: string };
 export type Match = {
   id: string; tournament_id: string; round: number; slot: number; a_id: string | null; b_id: string | null;
   a_score: number; b_score: number; winner_id: string | null; is_bye: boolean; played_at: string | null;
   stage: Stage; group_no: number; scheduled_at: string | null; reminded: boolean;
+  /** vitória por W.O.: o adversário não apareceu (vale como vitória, mas não conta como batalha nas estatísticas) */
+  walkover: boolean;
 };
 /** main: chave principal (ou pontos corridos) · group/ko: grupos + mata-mata · rep: 1ª rodada (group_no 0) e repescagem (group_no 1; 2+ = desempates). */
 export type Stage = "main" | "group" | "ko" | "rep";
@@ -47,7 +53,7 @@ export function seedOrder(size: number): number[] {
   }
   return order;
 }
-export type NewMatch = Omit<Match, "id" | "played_at" | "scheduled_at" | "reminded">;
+export type NewMatch = Omit<Match, "id" | "played_at" | "scheduled_at" | "reminded" | "walkover">;
 export const nextPow2 = (n: number) => 2 ** roundsFor(n);
 export const shuffle = <T,>(xs: T[]) => { const a = [...xs]; for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; };
 
@@ -339,8 +345,10 @@ export function teamIssues(t: TeamRules, team: string[], dex: Record<string, Rul
 }
 
 // ------------------------------------------------------------------ estatísticas
-type Decided = Pick<Match, "tournament_id" | "a_id" | "b_id" | "winner_id" | "is_bye">;
+type Decided = Pick<Match, "tournament_id" | "a_id" | "b_id" | "winner_id" | "is_bye"> & { walkover?: boolean };
 const decided = <M extends Decided>(ms: M[]) => ms.filter((m) => m.winner_id && !m.is_bye && m.a_id && m.b_id);
+/** Partidas que foram batalha de verdade (sem W.O.): base das estatísticas de tipos e rivalidades. */
+const battles = <M extends Decided>(ms: M[]) => decided(ms).filter((m) => !m.walkover);
 
 /** Quantas vezes cada Pokémon foi escalado (um por torneio/treinador), do mais usado para o menos. */
 export function usageCounts(parts: Pick<Participation, "team">[]): [string, number][] {
@@ -354,7 +362,7 @@ export type TypeRate = { type: string; played: number; wins: number };
 export function typeWinRates(matches: Decided[], parts: Participation[], dex: Record<string, RuleMon>): TypeRate[] {
   const team = new Map(parts.map((p) => [`${p.tournament_id}:${p.trainer_id}`, p.team]));
   const acc = new Map<string, TypeRate>();
-  for (const m of decided(matches)) {
+  for (const m of battles(matches)) {
     for (const side of [m.a_id!, m.b_id!]) {
       const types = new Set((team.get(`${m.tournament_id}:${side}`) || []).flatMap((id) => dex[id]?.types || []));
       for (const tp of types) {
@@ -371,7 +379,7 @@ export type Rivalry = { a: string; b: string; total: number; aw: number; bw: num
 /** Pares que mais se enfrentaram. */
 export function rivalries(matches: Decided[]): Rivalry[] {
   const acc = new Map<string, Rivalry>();
-  for (const m of decided(matches)) {
+  for (const m of battles(matches)) {
     const [a, b] = [m.a_id!, m.b_id!].sort();
     const r = acc.get(`${a}:${b}`) || { a, b, total: 0, aw: 0, bw: 0 };
     r.total++; if (m.winner_id === a) r.aw++; else r.bw++;
@@ -384,7 +392,7 @@ export type Opponent = { id: string; wins: number; losses: number };
 /** Retrospecto contra cada adversário. */
 export function opponents(id: string, matches: Decided[]): Opponent[] {
   const acc = new Map<string, Opponent>();
-  for (const m of decided(matches)) {
+  for (const m of battles(matches)) {
     if (m.a_id !== id && m.b_id !== id) continue;
     const o = m.a_id === id ? m.b_id! : m.a_id!;
     const r = acc.get(o) || { id: o, wins: 0, losses: 0 };
@@ -409,8 +417,9 @@ export function perTournament(id: string, matches: Decided[], tours: Pick<Tourna
 // ------------------------------------------------------------------ bolão
 export type PredRow = { id: string; hits: number; total: number; pending: number };
 /** Placar do bolão: acerto = palpite igual ao vencedor. Partidas sem resultado contam como pendentes. */
-export function predictionTable(preds: Pick<Prediction, "match_id" | "trainer_id" | "pick">[], matches: Pick<Match, "id" | "winner_id">[]): PredRow[] {
-  const win = new Map(matches.map((m) => [m.id, m.winner_id]));
+export function predictionTable(preds: Pick<Prediction, "match_id" | "trainer_id" | "pick">[], matches: (Pick<Match, "id" | "winner_id"> & { walkover?: boolean })[]): PredRow[] {
+  // W.O. anula os palpites da partida: não houve batalha
+  const win = new Map(matches.filter((m) => !m.walkover).map((m) => [m.id, m.winner_id]));
   const acc = new Map<string, PredRow>();
   for (const p of preds) {
     if (!win.has(p.match_id)) continue;
@@ -420,4 +429,111 @@ export function predictionTable(preds: Pick<Prediction, "match_id" | "trainer_id
     acc.set(p.trainer_id, r);
   }
   return [...acc.values()].sort((a, b) => b.hits - a.hits || (b.total ? b.hits / b.total : 0) - (a.total ? a.hits / a.total : 0) || a.total - b.total);
+}
+
+// ------------------------------------------------------------------ draft (banir/escolher antes da partida)
+export type DraftMode = "team" | "open";
+export type Side = "a" | "b";
+export type DraftStep = { s: Side; k: "ban" | "pick" };
+/** t = de qual time o Pokémon sai (no modo livre é o próprio lado). */
+export type DraftAction = DraftStep & { m: string; t: Side };
+export type Draft = {
+  match_id: string; tournament_id: string; mode: DraftMode; steps: DraftStep[]; actions: DraftAction[];
+  status: "open" | "done"; created_at: string; updated_at: string;
+};
+export const otherSide = (s: Side): Side => (s === "a" ? "b" : "a");
+
+/** Ordem das ações (a mesma que o banco monta em private.draft_steps): bans alternados; picks alternados no modo time e em cobra (A, B, B, A…) no livre. */
+export function draftSteps(mode: DraftMode, bans: number, picks: number): DraftStep[] {
+  const s: DraftStep[] = [];
+  for (let i = 0; i < bans; i++) s.push({ s: "a", k: "ban" }, { s: "b", k: "ban" });
+  if (mode === "team") for (let i = 0; i < picks; i++) s.push({ s: "a", k: "pick" }, { s: "b", k: "pick" });
+  else for (let i = 0; i < 2 * picks; i++) s.push({ s: i % 4 === 0 || i % 4 === 3 ? "a" : "b", k: "pick" });
+  return s;
+}
+
+export type DraftView = {
+  next: DraftStep | null; idx: number;
+  /** quem cada lado leva para a partida (parcial enquanto o draft não acaba) */
+  lineup: Record<Side, string[]>;
+  picks: Record<Side, string[]>;
+  /** banimentos feitos POR cada lado */
+  bansBy: Record<Side, string[]>;
+  /** Pokémon que já não podem ser usados, por time de onde saem (no modo livre valem para os dois) */
+  taken: Record<Side, Set<string>>;
+  /** de qual time sai o Pokémon da próxima ação */
+  target: Side | null;
+  /** candidatos da próxima ação no modo time; null no modo livre (vale a Pokédex menos `taken`) */
+  pool: string[] | null;
+};
+export function draftView(d: Pick<Draft, "mode" | "steps" | "actions">, teams: Record<Side, string[]>): DraftView {
+  const idx = d.actions.length;
+  const next = d.steps[idx] ?? null;
+  const picks: Record<Side, string[]> = { a: [], b: [] }, bansBy: Record<Side, string[]> = { a: [], b: [] };
+  const taken: Record<Side, Set<string>> = { a: new Set(), b: new Set() };
+  for (const x of d.actions) {
+    (x.k === "pick" ? picks : bansBy)[x.s].push(x.m);
+    if (d.mode === "team") taken[x.t].add(x.m); else { taken.a.add(x.m); taken.b.add(x.m); }
+  }
+  const hasPicks = d.steps.some((x) => x.k === "pick");
+  const lineup = d.mode === "open" || hasPicks ? picks : { a: teams.a.filter((m) => !bansBy.b.includes(m)), b: teams.b.filter((m) => !bansBy.a.includes(m)) };
+  const target = next ? (d.mode === "team" && next.k === "ban" ? otherSide(next.s) : next.s) : null;
+  const pool = next && target && d.mode === "team" ? teams[target].filter((m) => !taken[target].has(m)) : null;
+  return { next, idx, lineup, picks, bansBy, taken, target, pool };
+}
+
+// ------------------------------------------------------------------ hall da fama
+type Played = Decided & { played_at: string | null };
+export type Streak = { id: string; best: number; current: number; from: string | null; to: string | null };
+/** Maior sequência de vitórias seguidas de cada treinador, em ordem de data (W.O. conta como vitória). */
+export function winStreaks(matches: Played[]): Streak[] {
+  const ms = decided(matches).filter((m) => m.played_at).sort((a, b) => a.played_at!.localeCompare(b.played_at!));
+  const acc = new Map<string, Streak>();
+  const start = new Map<string, string | null>();
+  for (const m of ms) for (const id of [m.a_id!, m.b_id!]) {
+    const r = acc.get(id) || { id, best: 0, current: 0, from: null, to: null };
+    if (m.winner_id === id) {
+      if (r.current === 0) start.set(id, m.played_at);
+      r.current++;
+      if (r.current > r.best) { r.best = r.current; r.from = start.get(id) ?? null; r.to = m.played_at; }
+    } else r.current = 0;
+    acc.set(id, r);
+  }
+  return [...acc.values()].sort((a, b) => b.best - a.best || b.current - a.current);
+}
+
+export type Medals = { id: string; gold: number; silver: number; bronze: number; seasons: number };
+/** Quadro de medalhas: títulos de temporada, depois ouro, prata e bronze dos torneios encerrados. */
+export function medalTable(tours: Pick<Tournament, "status" | "winner_id" | "runner_up_id" | "third_id">[], seasons: Pick<Season, "champion_id" | "ends_on">[]): Medals[] {
+  const acc = new Map<string, Medals>();
+  const get = (id: string) => { let r = acc.get(id); if (!r) { r = { id, gold: 0, silver: 0, bronze: 0, seasons: 0 }; acc.set(id, r); } return r; };
+  for (const t of tours) {
+    if (t.status !== "finished") continue;
+    if (t.winner_id) get(t.winner_id).gold++;
+    if (t.runner_up_id) get(t.runner_up_id).silver++;
+    if (t.third_id) get(t.third_id).bronze++;
+  }
+  for (const s of seasons) if (s.ends_on && s.champion_id) get(s.champion_id).seasons++;
+  return [...acc.values()].sort((a, b) => b.seasons - a.seasons || b.gold - a.gold || b.silver - a.silver || b.bronze - a.bronze);
+}
+
+/** Torneios vencidos sem perder nenhuma partida. */
+export function perfectRuns(tours: Pick<Tournament, "id" | "name" | "status" | "winner_id">[], matches: Decided[]) {
+  const ms = decided(matches);
+  return tours.filter((t) => {
+    if (t.status !== "finished" || !t.winner_id) return false;
+    const mine = ms.filter((m) => m.tournament_id === t.id && (m.a_id === t.winner_id || m.b_id === t.winner_id));
+    return mine.length > 0 && mine.every((m) => m.winner_id === t.winner_id);
+  }).map((t) => ({ tournament: t.id, name: t.name, id: t.winner_id! }));
+}
+
+/** Quem tem o maior valor (empates juntos); null se ninguém passou de 0. */
+export function leaders<T>(rows: T[], val: (r: T) => number): { value: number; rows: T[] } | null {
+  let best = 0;
+  let out: T[] = [];
+  for (const r of rows) {
+    const v = val(r);
+    if (v > best) { best = v; out = [r]; } else if (v === best && v > 0) out.push(r);
+  }
+  return best > 0 ? { value: best, rows: out } : null;
 }

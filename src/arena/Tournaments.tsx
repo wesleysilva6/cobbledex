@@ -1,5 +1,5 @@
 // Torneios: lista, criação/edição (admin) e página do torneio com chaveamento ou pontos corridos.
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { tr, locale } from "../lib/i18n";
 import { Ic } from "../lib/icons";
@@ -11,9 +11,10 @@ import {
   startTournament, resetTournament, setResult, standings, refreshPodium, DEFAULT_POINTS,
   groupTables, groupLetter, knockoutSlots, generateKnockout, clearKnockout, listSeasons, currentSeason, saveTeam, useLive,
   usesRepechage, repechageCounts, repechagePlan, phaseLocked, bracketEdit, bracketEditError, saveBracket,
-  teamIssues, hasTeamRules, setSchedule, upcomingMatches, fmtWhen, type TeamRules,
-  type BracketEdit, type Tournament, type Trainer, type Match, type Prize, type Points, type Participant,
+  teamIssues, hasTeamRules, setSchedule, upcomingMatches, fmtWhen, submitTeam, listDrafts, draftSteps, draftView, type TeamRules,
+  type BracketEdit, type Tournament, type Trainer, type Match, type Prize, type Points, type Participant, type Draft, type DraftMode,
 } from "./api";
+import { WhoAmI, useMe } from "./me";
 import { Avatar, ElementChips, Modal, TypePicker, ConfirmBtn, TrainerLink, TeamStrip } from "./parts";
 import { ShareModal, championImage, championCaption } from "./share";
 
@@ -107,6 +108,10 @@ function TournamentForm({ initial, onDone }: { initial?: Tournament; onDone: (t?
   const [banned, setBanned] = useState<string[]>(initial?.banned_pokemon || []);
   const [banLegends, setBanLegends] = useState(initial?.ban_legends ?? false);
   const [gens, setGens] = useState<number[]>(initial?.allowed_gens || []);
+  const [selfTeams, setSelfTeams] = useState(initial?.self_teams ?? true);
+  const [draftMode, setDraftMode] = useState<DraftMode | null>(initial?.draft_mode ?? null);
+  const [draftBans, setDraftBans] = useState(String(initial?.draft_bans ?? 1));
+  const [draftPicks, setDraftPicks] = useState(String(initial?.draft_picks ?? 0));
   const [prizes, setPrizes] = useState<Prize[]>(initial?.prizes?.length ? initial.prizes : [{ place: 1, prize: "" }]);
   const [points, setPoints] = useState<Points>({ ...DEFAULT_POINTS, ...(initial?.points || {}) });
   const { data: seasons } = useAsync(() => listSeasons());
@@ -119,11 +124,12 @@ function TournamentForm({ initial, onDone }: { initial?: Tournament; onDone: (t?
   const save = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) { setErr(tr("Dê um nome ao torneio.", "Name the tournament.")); return; }
+    if (draftMode && !draftSteps(draftMode, +draftBans, +draftPicks).length) { setErr(tr("O draft precisa de pelo menos 1 ban ou 1 escolha.", "The draft needs at least 1 ban or 1 pick.")); return; }
     setBusy(true); setErr("");
     try {
       const row = {
         name: name.trim(), description: description.trim() || null, rules: rules.trim() || null, format, best_of: +bestOf, group_count: +groupCount, qualifiers: +qualifiers, ko_draw: koDraw, repechage,
-        starts_at: startsAt || null, season_id: season || null, type_restriction: types, banned_pokemon: banned, ban_legends: banLegends, allowed_gens: gens, prizes: prizes.filter((p) => p.prize.trim()).map((p) => ({ place: p.place, prize: p.prize.trim() })), points,
+        starts_at: startsAt || null, season_id: season || null, type_restriction: types, banned_pokemon: banned, ban_legends: banLegends, allowed_gens: gens, self_teams: selfTeams, draft_mode: draftMode, draft_bans: +draftBans, draft_picks: +draftPicks, prizes: prizes.filter((p) => p.prize.trim()).map((p) => ({ place: p.place, prize: p.prize.trim() })), points,
       };
       const saved = initial
         ? await q<Tournament>(supabase.from("tournaments").update(row).eq("id", initial.id).select().single())
@@ -186,7 +192,9 @@ function TournamentForm({ initial, onDone }: { initial?: Tournament; onDone: (t?
           {[1, 2, 3, 4, 5, 6, 7, 8, 9].map((g) => <button type="button" key={g} className={`chip-btn${gens.includes(g) ? " on" : ""}`} onClick={() => setGens(gens.includes(g) ? gens.filter((x) => x !== g) : [...gens, g].sort((a, b) => a - b))}>{tr("Ger.", "Gen")} {g}</button>)}
         </div>
         <BannedPicker value={banned} onChange={setBanned} />
+        <Switch label={tr("Cada treinador envia o próprio time com o PIN (até o torneio começar)", "Trainers submit their own team with their PIN (until the tournament starts)")} checked={selfTeams} onChange={setSelfTeams} />
       </div>
+      <DraftConfig mode={draftMode} bans={draftBans} picks={draftPicks} onMode={(m) => { setDraftMode(m); if (m === "open" && draftPicks === "0") setDraftPicks("3"); }} onBans={setDraftBans} onPicks={setDraftPicks} />
       <div className="tf-block">
         <div className="tf-label"><Ic n="gift" /> {tr("Premiação", "Prizes")}</div>
         {prizes.map((p, i) => (
@@ -222,8 +230,9 @@ export function TournamentPage() {
   const nav = useNavigate();
   const [rev, setRev] = useState(0);
   const reload = () => setRev((x) => x + 1);
-  const { data, error } = useAsync(() => Promise.all([getTournament(id), listParticipants(id), listMatches(id), listTrainers(), dexById(), listSeasons()]), [id, rev]);
-  useLive(`t:${id}`, [{ table: "matches", filter: `tournament_id=eq.${id}` }, { table: "tournaments", filter: `id=eq.${id}` }, { table: "tournament_participants", filter: `tournament_id=eq.${id}` }], reload);
+  const { data, error } = useAsync(() => Promise.all([getTournament(id), listParticipants(id), listMatches(id), listTrainers(), dexById(), listSeasons(), listDrafts(id)]), [id, rev]);
+  useLive(`t:${id}`, [{ table: "matches", filter: `tournament_id=eq.${id}` }, { table: "tournaments", filter: `id=eq.${id}` }, { table: "tournament_participants", filter: `tournament_id=eq.${id}` }, { table: "drafts", filter: `tournament_id=eq.${id}` }], reload);
+  const me = useMe();
   const [editing, setEditing] = useState(false);
   const [teamOf, setTeamOf] = useState<string | null>(null);
   const [picking, setPicking] = useState(false);
@@ -233,11 +242,20 @@ export function TournamentPage() {
   const [editingBracket, setEditingBracket] = useState(false);
   if (error) return <ErrorBox error={error} />;
   if (!data) return <PageLoading />;
-  const [t, parts, matches, trainers, dex, seasons] = data;
+  const [t, parts, matches, trainers, dex, seasons, drafts] = data;
+  const draftOf: Record<string, Draft> = Object.fromEntries(drafts.map((d) => [d.match_id, d]));
+  /** times da partida: os escalados no draft, se houver, senão o time inteiro */
+  const matchTeams = (m: Match) => {
+    const teams = { a: m.a_id ? team(m.a_id) : [], b: m.b_id ? team(m.b_id) : [] };
+    const d = draftOf[m.id];
+    return d && d.status === "done" ? draftView(d, teams).lineup : teams;
+  };
+  const selfOpen = t.status === "draft" && t.self_teams;
   const season = seasons.find((x) => x.id === t.season_id);
   const team = (pid: string) => parts.find((p) => p.trainer_id === pid)?.team || [];
   const byId: Record<string, Trainer> = Object.fromEntries(trainers.map((x) => [x.id, x]));
   const players = parts.map((p) => p.trainer_id).filter((x) => byId[x]);
+  const sent = players.filter((pid) => team(pid).length).length;
   const run = async (fn: () => Promise<unknown>, ok?: string) => {
     setBusy(true);
     try { await fn(); if (ok) toast(ok); reload(); } catch (x) { alert((x as Error).message); } finally { setBusy(false); }
@@ -307,14 +325,17 @@ export function TournamentPage() {
 
       <section className="card section">
         <div className="card-title"><Ic n="users" /><h2>{tr("Participantes", "Participants")}</h2><span className="spacer" />
+          {players.length > 0 && t.status === "draft" && <span className="chip" title={tr("Treinadores que já têm time cadastrado", "Trainers with a recorded team")}><Ic n="ball" /> {sent}/{players.length} {tr("times", "teams")}</span>}
           {isAdmin && t.status === "draft" && <button className="btn sm" onClick={() => setPicking(true)}><Ic n="plus" /> {tr("Escolher participantes", "Pick participants")}</button>}
         </div>
+        {selfOpen && players.length > 0 && !isAdmin && <WhoAmI trainers={trainers} hint={tr("Está inscrito? Entre com seu PIN para enviar o seu time.", "Signed up? Sign in with your PIN to submit your team.")} />}
         {players.length ? <div className="part-teams">{players.map((pid) => (
           <div key={pid} className="pt-row">
             <TrainerLink t={byId[pid]} size={34} />
             <TeamStrip team={team(pid)} dex={dex} size={34} empty={<small className="muted">{tr("time não informado", "team not set")}</small>} />
             <IssuesChip t={t} team={team(pid)} dex={dex} />
-            {isAdmin && <button className="btn ghost sm" onClick={() => setTeamOf(pid)}><Ic n="ball" /> {team(pid).length ? tr("Editar time", "Edit team") : tr("Time", "Team")}</button>}
+            {isAdmin ? <button className="btn ghost sm" onClick={() => setTeamOf(pid)}><Ic n="ball" /> {team(pid).length ? tr("Editar time", "Edit team") : tr("Time", "Team")}</button>
+              : selfOpen && me?.id === pid && <button className="btn primary sm" onClick={() => setTeamOf(pid)}><Ic n="ball" /> {team(pid).length ? tr("Editar meu time", "Edit my team") : tr("Enviar meu time", "Submit my team")}</button>}
           </div>
         ))}</div> : <p className="muted">{tr("Ninguém inscrito ainda.", "Nobody signed up yet.")}</p>}
         {isAdmin && t.status === "draft" && <StartBar t={t} players={players} busy={busy} onStart={(shuffle) => run(() => startTournament(t, players, shuffle), tr("Torneio iniciado!", "Tournament started!"))} />}
@@ -322,6 +343,7 @@ export function TournamentPage() {
 
       {t.status === "running" && <UpcomingHere matches={matches} byId={byId} />}
 
+      <DraftCtx.Provider value={{ on: !!t.draft_mode && t.status === "running", byMatch: draftOf }}>
       {t.status !== "draft" && (t.format === "elimination"
         ? matches.some((m) => m.stage === "rep")
           ? <RepechageView players={players} matches={matches} byId={byId} isAdmin={isAdmin} onPick={setMatch} />
@@ -331,6 +353,7 @@ export function TournamentPage() {
               onKnockout={(mode) => run(() => generateKnockout(t, parts, matches, mode), tr("Mata-mata gerado!", "Knockout created!"))}
               onClearKnockout={() => run(() => clearKnockout(t), tr("Mata-mata desfeito.", "Knockout removed."))} />
           : <League t={t} players={players} matches={matches} byId={byId} canEdit={isAdmin} onPick={setMatch} />)}
+      </DraftCtx.Provider>
 
       {editing && <Modal title={tr("Editar torneio", "Edit tournament")} onClose={() => setEditing(false)} wide><TournamentForm initial={t} onDone={(s) => { setEditing(false); if (s) { reload(); if (s.status !== "draft") refreshPodium(s.id).then(reload); } }} /></Modal>}
       {picking && <Modal title={tr("Participantes", "Participants")} onClose={() => setPicking(false)} wide><ParticipantPicker t={t} trainers={trainers} current={players} onDone={() => { setPicking(false); reload(); }} /></Modal>}
@@ -340,8 +363,12 @@ export function TournamentPage() {
       </Modal>}
       {sharing && <ShareModal title={tr("Compartilhar campeão", "Share champion")} filename={`campeao-${t.name.normalize("NFD").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "torneio"}.png`}
         render={() => championImage(t, byId, fmtName(t.format))} caption={championCaption(t, byId)} onClose={() => setSharing(false)} />}
-      {teamOf && byId[teamOf] && <Modal title={<>{tr("Time de", "Team of")} {byId[teamOf].name}</>} onClose={() => setTeamOf(null)} wide><TeamEditor t={t} trainer={byId[teamOf]} initial={team(teamOf)} onDone={(saved) => { setTeamOf(null); if (saved) reload(); }} /></Modal>}
-      {match && <Modal title={tr("Resultado da partida", "Match result")} onClose={() => setMatch(null)}><ResultForm t={t} m={match} byId={byId} teams={{ a: match.a_id ? team(match.a_id) : [], b: match.b_id ? team(match.b_id) : [] }} dex={dex} onDone={async (a, b, w) => { setMatch(null); await run(() => setResult(t, matches, match, a, b, w), tr("Resultado salvo!", "Result saved!")); }}
+      {teamOf && byId[teamOf] && <Modal title={<>{tr("Time de", "Team of")} {byId[teamOf].name}</>} onClose={() => setTeamOf(null)} wide>
+        <TeamEditor t={t} initial={team(teamOf)} strict={!isAdmin}
+          onSave={(tm) => isAdmin ? saveTeam(t.id, teamOf, tm) : me ? submitTeam(me.id, me.pin, t.id, tm) : Promise.reject(new Error(tr("Entre com seu PIN.", "Sign in with your PIN.")))}
+          onDone={(saved) => { setTeamOf(null); if (saved) reload(); }} />
+      </Modal>}
+      {match && <Modal title={tr("Resultado da partida", "Match result")} onClose={() => setMatch(null)}><ResultForm t={t} m={match} byId={byId} teams={matchTeams(match)} draft={draftOf[match.id]} dex={dex} onDone={async (a, b, w, wo) => { setMatch(null); await run(() => setResult(t, matches, match, a, b, w, wo), wo ? tr("W.O. registrado!", "Walkover recorded!") : tr("Resultado salvo!", "Result saved!")); }}
         onSchedule={async (when) => { setMatch(null); await run(() => setSchedule(match.id, when), when ? tr("Partida marcada!", "Match scheduled!") : tr("Horário removido.", "Schedule removed.")); }} /></Modal>}
     </>
   );
@@ -401,8 +428,9 @@ function ParticipantPicker({ t, trainers, current, onDone }: { t: Tournament; tr
   );
 }
 
-function ResultForm({ t, m, byId, teams, dex, onDone, onSchedule }: { t: Tournament; m: Match; byId: Record<string, Trainer>; teams: { a: string[]; b: string[] }; dex: Record<string, Mon>; onDone: (a: number, b: number, w: string | null) => void; onSchedule: (when: string | null) => void }) {
+function ResultForm({ t, m, byId, teams, draft, dex, onDone, onSchedule }: { t: Tournament; m: Match; byId: Record<string, Trainer>; teams: { a: string[]; b: string[] }; draft?: Draft; dex: Record<string, Mon>; onDone: (a: number, b: number, w: string | null, wo: boolean) => void; onSchedule: (when: string | null) => void }) {
   const [when, setWhen] = useState(m.scheduled_at ? toLocalInput(m.scheduled_at) : "");
+  const [wo, setWo] = useState(m.walkover);
   const need = Math.ceil(t.best_of / 2);
   const [a, setA] = useState(m.a_score);
   const [b, setB] = useState(m.b_score);
@@ -417,17 +445,25 @@ function ResultForm({ t, m, byId, teams, dex, onDone, onSchedule }: { t: Tournam
   const renderSide = (x: Trainer | null, id: string | null, score: number, side: "a" | "b") => (
     <button type="button" className={`rf-side${w && w === id ? " win" : ""}`} onClick={() => pickW(id)} disabled={!id}>
       <Avatar t={x} size={64} /><b>{x?.name || "?"}</b>
-      {t.best_of > 1 && <span className="rf-score" onClick={(e) => e.stopPropagation()}>
+      {t.best_of > 1 && !wo && <span className="rf-score" onClick={(e) => e.stopPropagation()}>
         {Array.from({ length: need + 1 }, (_, i) => <i key={i} className={i === score ? "on" : ""} onClick={() => setScore(side, i)}>{i}</i>)}
       </span>}
       <TeamStrip team={teams[side]} dex={dex} size={26} link={false} />
-      {w && w === id && <span className="rf-win"><Ic n="crown" /> {tr("Vencedor", "Winner")}</span>}
+      {w && w === id && <span className="rf-win"><Ic n="crown" /> {wo ? tr("Vence por W.O.", "Wins by walkover") : tr("Vencedor", "Winner")}</span>}
     </button>
   );
   return (
     <div className="arena-form">
       <p className="muted" style={{ margin: 0 }}>{t.best_of > 1 ? tr(`Melhor de ${t.best_of}: quem fizer ${need} vence. Marque o placar ou clique no vencedor.`, `Best of ${t.best_of}: first to ${need} wins. Set the score or click the winner.`) : tr("Clique em quem venceu a batalha.", "Click who won the battle.")}</p>
       <div className="rf-vs">{renderSide(A, m.a_id, a, "a")}<span className="vs">VS</span>{renderSide(B, m.b_id, b, "b")}</div>
+      <div className="rf-wo">
+        <Switch label={tr("W.O.: o adversário não apareceu", "Walkover: the opponent didn't show up")} checked={wo} onChange={setWo} />
+        <small className="muted">{tr("Marque quem compareceu como vencedor. Vale como vitória no torneio e no ranking, mas não entra nas estatísticas de batalha e anula os palpites do bolão.", "Mark who showed up as the winner. It counts as a win in the tournament and ranking, but stays out of battle stats and voids bolão predictions.")}</small>
+      </div>
+      {t.draft_mode && <div className="rf-draft">
+        <Link className="btn ghost sm" to={`/draft/${m.id}`}><Ic n="sword" /> {draft ? (draft.status === "done" ? tr("Ver draft", "View draft") : tr("Draft em andamento", "Draft in progress")) : tr("Abrir draft", "Open draft")}</Link>
+        {draft?.status === "done" && <small className="muted">{tr("Os times acima são os escalados no draft.", "The teams above are the ones drafted.")}</small>}
+      </div>}
       {!m.winner_id && <div className="rf-sched">
         <label><span><Ic n="calendar" /> {tr("Marcar dia e hora", "Schedule")}</span><input className="input" type="datetime-local" value={when} onChange={(e) => setWhen(e.target.value)} /></label>
         <button type="button" className="btn ghost sm" disabled={!when || (!!m.scheduled_at && toLocalInput(m.scheduled_at) === when)} onClick={() => onSchedule(new Date(when).toISOString())}><Ic n="check" /> {tr("Salvar horário", "Save time")}</button>
@@ -435,9 +471,9 @@ function ResultForm({ t, m, byId, teams, dex, onDone, onSchedule }: { t: Tournam
         <small className="muted">{tr("Com os avisos ligados, o Discord lembra a turma 1 hora antes. O bolão fecha nesse horário.", "With alerts on, Discord reminds everyone 1 hour before. Predictions close at that time.")}</small>
       </div>}
       <div className="form-actions">
-        {m.winner_id && <button className="btn ghost danger" onClick={() => onDone(0, 0, null)}><Ic n="rotate" /> {tr("Limpar resultado", "Clear result")}</button>}
+        {m.winner_id && <button className="btn ghost danger" onClick={() => onDone(0, 0, null, false)}><Ic n="rotate" /> {tr("Limpar resultado", "Clear result")}</button>}
         <span className="spacer" />
-        <button className="btn primary" disabled={!w} onClick={() => onDone(a, b, w)}><Ic n="check" /> {tr("Salvar resultado", "Save result")}</button>
+        <button className="btn primary" disabled={!w} onClick={() => wo && w ? onDone(w === m.a_id ? need : 0, w === m.b_id ? need : 0, w, true) : onDone(a, b, w, false)}><Ic n="check" /> {wo ? tr("Salvar W.O.", "Save walkover") : tr("Salvar resultado", "Save result")}</button>
       </div>
     </div>
   );
@@ -486,15 +522,20 @@ function BracketEditor({ e, byId, onSave, onCancel }: { e: BracketEdit; byId: Re
 // ================================================================== chaveamento
 const roundName = (r: number, R: number) => (r === R ? tr("Final", "Final") : r === R - 1 ? tr("Semifinal", "Semifinal") : r === R - 2 ? tr("Quartas de final", "Quarterfinals") : r === R - 3 ? tr("Oitavas de final", "Round of 16") : tr(`Rodada ${r}`, `Round ${r}`));
 
+const DraftCtx = createContext<{ on: boolean; byMatch: Record<string, Draft> }>({ on: false, byMatch: {} });
+
 function MatchBox({ m, byId, canEdit, onPick, label }: { m: Match; byId: Record<string, Trainer>; canEdit: boolean; onPick: (m: Match) => void; label?: ReactNode }) {
   const ready = !!(m.a_id && m.b_id) && !m.is_bye;
+  const dc = useContext(DraftCtx);
+  const d = dc.byMatch[m.id];
+  const showDraft = ready && (d || (dc.on && !m.winner_id));
   const row = (id: string | null, score: number) => {
     const t = id ? byId[id] : null;
     const win = !!m.winner_id && m.winner_id === id, lose = !!m.winner_id && !!id && m.winner_id !== id;
     return (
       <div className={`mb-row${win ? " win" : ""}${lose ? " lose" : ""}`}>
         {t ? <><Avatar t={t} size={24} /><span className="mb-name">{t.name}</span></> : <span className="mb-name muted">{m.is_bye ? tr("folga", "bye") : tr("a definir", "TBD")}</span>}
-        {ready && m.winner_id && <b className="mb-score">{score}</b>}
+        {ready && m.winner_id && (m.walkover ? win && <b className="mb-score mb-wo" title={tr("Vitória por W.O.", "Walkover win")}>W.O.</b> : <b className="mb-score">{score}</b>)}
       </div>
     );
   };
@@ -504,6 +545,7 @@ function MatchBox({ m, byId, canEdit, onPick, label }: { m: Match; byId: Record<
       {label && <div className="mb-label">{label}</div>}
       {m.scheduled_at && !m.winner_id && <div className="mb-when"><Ic n="calendar" /> {fmtWhen(m.scheduled_at)}</div>}
       {row(m.a_id, m.a_score)}{row(m.b_id, m.b_score)}
+      {showDraft && <Link className={`mb-draft${d ? ` ${d.status}` : ""}`} to={`/draft/${m.id}`} onClick={(e) => e.stopPropagation()} title={tr("Draft da partida", "Match draft")}><Ic n="sword" /> {d ? (d.status === "done" ? tr("draft feito", "drafted") : tr("draft ao vivo", "live draft")) : "draft"}</Link>}
       {click && <span className="mb-edit"><Ic n="edit" /></span>}
     </div>
   );
@@ -696,14 +738,16 @@ function GroupsView({ t, parts, matches, byId, isAdmin, busy, onPick, onKnockout
 }
 
 // ================================================================== time do treinador no torneio
-function TeamEditor({ t, trainer, initial, onDone }: { t: Tournament; trainer: Trainer; initial: string[]; onDone: (saved?: boolean) => void }) {
+function TeamEditor({ t, initial, strict, onSave, onDone }: { t: Tournament; initial: string[]; strict?: boolean; onSave: (team: string[]) => Promise<unknown>; onDone: (saved?: boolean) => void }) {
   const { data: dex } = useAsync(() => getDex());
+  const byId = useMemo(() => Object.fromEntries((dex || []).map((d) => [d.id, d])), [dex]);
   const [team, setTeam] = useState<string[]>(initial);
   const [paste, setPaste] = useState("");
   const [busy, setBusy] = useState(false);
   if (!dex) return <p className="muted">{tr("Carregando Pokédex…", "Loading Pokédex…")}</p>;
   const importText = () => { const ids = parseTeam(paste, dex); if (!ids.length) { toast(tr("Não reconheci nenhum Pokémon.", "No Pokémon recognised.")); return; } setTeam(ids); setPaste(""); };
-  const save = async () => { setBusy(true); try { await saveTeam(t.id, trainer.id, team); toast(tr("Time salvo!", "Team saved!")); onDone(true); } catch (x) { alert((x as Error).message); } finally { setBusy(false); } };
+  const blocked = !!strict && teamIssues(t, team, byId).length > 0;
+  const save = async () => { setBusy(true); try { await onSave(team); toast(tr("Time salvo!", "Team saved!")); onDone(true); } catch (x) { alert((x as Error).message); } finally { setBusy(false); } };
   return (
     <div className="arena-form">
       <TeamPicker value={team} onChange={setTeam} dex={dex} allowed={t.type_restriction} />
@@ -716,7 +760,7 @@ function TeamEditor({ t, trainer, initial, onDone }: { t: Tournament; trainer: T
         {initial.length > 0 && <button type="button" className="btn ghost danger" onClick={() => setTeam([])}><Ic n="trash" /> {tr("Limpar", "Clear")}</button>}
         <span className="spacer" />
         <button type="button" className="btn ghost" onClick={() => onDone()}>{tr("Cancelar", "Cancel")}</button>
-        <button type="button" className="btn primary" disabled={busy} onClick={save}><Ic n="check" /> {tr("Salvar time", "Save team")}</button>
+        <button type="button" className="btn primary" disabled={busy || blocked} title={blocked ? tr("Ajuste o time às regras do torneio para enviar.", "Fix the team to follow the rules before submitting.") : undefined} onClick={save}><Ic n="check" /> {tr("Salvar time", "Save team")}</button>
       </div>
     </div>
   );
@@ -746,6 +790,31 @@ function ShareButtons({ t, byId, matches }: { t: Tournament; byId: Record<string
 
 // ================================================================== regras do time e agenda
 const toLocalInput = (iso: string) => { const d = new Date(iso); return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 16); };
+
+/** Configuração do draft no formulário do torneio. */
+function DraftConfig({ mode, bans, picks, onMode, onBans, onPicks }: { mode: DraftMode | null; bans: string; picks: string; onMode: (m: DraftMode | null) => void; onBans: (v: string) => void; onPicks: (v: string) => void }) {
+  const steps = mode ? draftSteps(mode, +bans, +picks) : [];
+  const order = steps.map((x) => `${x.s.toUpperCase()} ${x.k === "ban" ? tr("bane", "bans") : tr("escolhe", "picks")}`).join(" → ");
+  const MODES: [DraftMode | null, string, string, string][] = [
+    [null, tr("Sem draft", "No draft"), tr("Cada um leva o time que cadastrou.", "Everyone brings their recorded team."), "x"],
+    ["team", tr("Banir do time do outro", "Ban from the other team"), tr("Cada um bane Pokémon do time cadastrado do adversário e escolhe quem leva.", "Each bans Pokémon from the opponent's recorded team and picks who to bring."), "shield"],
+    ["open", tr("Draft livre", "Open draft"), tr("Os dois banem e escolhem Pokémon de toda a Pokédex, alternando. Ninguém repete.", "Both ban and pick from the whole Pokédex, alternating. No repeats."), "sword"],
+  ];
+  return (
+    <div className="tf-block">
+      <div className="tf-label"><Ic n="sword" /> {tr("Draft antes da partida", "Pre-match draft")} <small className="muted">{tr("(ao vivo: os dois jogadores entram com o PIN e fazem na hora)", "(live: both players sign in with their PIN and do it on the spot)")}</small></div>
+      <div className="fmt-pick">{MODES.map(([k, l, h, ic]) => (
+        <button type="button" key={k || "off"} className={mode === k ? "on" : ""} onClick={() => onMode(k)}><Ic n={ic} /><b>{l}</b><small>{h}</small></button>
+      ))}</div>
+      {mode && <div className="points-row">
+        <label>{tr("Bans por treinador", "Bans per trainer")}<Select value={bans} onChange={onBans} options={[0, 1, 2, 3].map((n) => ({ value: String(n), label: String(n) }))} /></label>
+        <label>{mode === "team" ? tr("Quantos leva para a partida", "How many to bring") : tr("Escolhas por treinador", "Picks per trainer")}
+          <Select value={picks} onChange={onPicks} options={(mode === "team" ? [0, 1, 2, 3, 4, 5, 6] : [1, 2, 3, 4, 5, 6]).map((n) => ({ value: String(n), label: n === 0 ? tr("todos os que sobrarem", "all that remain") : String(n) }))} /></label>
+      </div>}
+      {mode && <small className="muted">{steps.length ? <>{tr("Ordem", "Order")} ({tr("A é o primeiro da partida", "A is the match's first player")}): {order}</> : <span className="warn-text">{tr("Escolha pelo menos 1 ban ou 1 escolha.", "Pick at least 1 ban or 1 pick.")}</span>}</small>}
+    </div>
+  );
+}
 
 /** Escolha dos Pokémon proibidos no torneio. */
 function BannedPicker({ value, onChange }: { value: string[]; onChange: (v: string[]) => void }) {
