@@ -38,6 +38,10 @@ const Ranking = lazy(() => import("./arena/Ranking"));
 const Versus = lazy(() => import("./arena/Versus"));
 const Team = lazy(() => import("./pages/Team"));
 const Wheel = lazy(() => import("./pages/Wheel"));
+const Challenges = lazy(() => import("./arena/Challenges"));
+const Bolao = lazy(() => import("./arena/Bolao"));
+const Stats = lazy(() => import("./arena/Stats"));
+const CommandPalette = lazy(() => import("./components/CommandPalette"));
 const Admin = lazy(() => import("./arena/Admin"));
 
 const mobile = () => matchMedia("(max-width: 980px)").matches;
@@ -51,12 +55,14 @@ function Shell({ children }: { children: ReactNode }) {
   const { data: meta } = useAsync(() => getMeta());
   const auth = useAuthState();
   const [isMobile, setMobile] = useState(mobile());
+  const [palette, setPalette] = useState(false);
   const root = document.documentElement;
 
   useEffect(() => {
     const r = () => setMobile(mobile());
     addEventListener("resize", r);
     const k = (e: KeyboardEvent) => {
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette((x) => !x); return; }
       const el = document.activeElement as HTMLElement | null;
       if (e.key === "/" && !/INPUT|TEXTAREA|SELECT/.test(el?.tagName || "") && !el?.isContentEditable) {
         e.preventDefault();
@@ -66,7 +72,7 @@ function Shell({ children }: { children: ReactNode }) {
     document.addEventListener("keydown", k);
     return () => { removeEventListener("resize", r); document.removeEventListener("keydown", k); };
   }, []);
-  useEffect(() => { root.classList.remove("drawer"); window.scrollTo(0, 0); }, [pathname]);
+  useEffect(() => { root.classList.remove("drawer"); window.scrollTo(0, 0); setPalette(false); }, [pathname]);
   useEffect(() => {
     if (meta?.kind === "modrinth") document.title = `CobbleDex — ${tr("Guia do", "Guide to")} ${meta.packName}`;
   }, [meta]);
@@ -89,12 +95,14 @@ function Shell({ children }: { children: ReactNode }) {
           <span className="pack">{meta ? (meta.kind === "modrinth" ? `${meta.packName} ${meta.packVersion}` : `Cobblemon ${meta.ref}`) : "COBBLEVERSE"}</span>
         </Link>
         <SearchBox id="q" />
+        <button className="icon-btn palette-btn" onClick={() => setPalette(true)} title={tr("Busca rápida (Ctrl+K)", "Quick search (Ctrl+K)")} aria-label={tr("Busca rápida", "Quick search")}><Ic n="command" /></button>
         <div className="lang-switch" role="group" aria-label="Idioma / Language">
           {(["pt", "en"] as const).map((l) => <button key={l} className={lang === l ? "on" : ""} onClick={() => l !== lang && setLang(l)}>{l.toUpperCase()}</button>)}
         </div>
         <AdminMenu />
       </header>
 
+      {palette && <Suspense fallback={null}><CommandPalette onClose={() => setPalette(false)} /></Suspense>}
       <Sidebar counts={counts} foot={meta && (meta.kind === "modrinth" ? <><b>{meta.packName} {meta.packVersion}</b><br />Cobblemon {meta.cobblemonVersion} · MC {meta.minecraft}</> : <>Cobblemon {meta.ref}</>)} />
       <div className="scrim" onClick={() => root.classList.remove("drawer")} />
 
@@ -151,6 +159,9 @@ export default function App() {
           <Route path="/ranking" element={<Ranking />} />
           <Route path="/versus" element={<Versus />} />
           <Route path="/wheel" element={<Wheel />} />
+          <Route path="/challenges" element={<Challenges />} />
+          <Route path="/bolao" element={<Bolao />} />
+          <Route path="/stats" element={<Stats />} />
           <Route path="/admin" element={<Admin />} />
           <Route path="*" element={<NotFound />} />
         </Routes>

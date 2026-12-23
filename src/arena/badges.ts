@@ -1,10 +1,10 @@
 // Conquistas dos treinadores, calculadas a partir dos torneios, partidas e times.
 import { tr } from "../lib/i18n";
 import type { Mon } from "../lib/data";
-import type { Match, Participation, Season, Tournament, Trainer } from "./api";
+import type { Completion, Match, Participation, Season, Tournament, Trainer } from "./logic";
 
 export type Badge = { id: string; icon: string; name: string; desc: string; got: boolean; detail?: string };
-export type BadgeData = { tours: Tournament[]; parts: Participation[]; matches: Match[]; seasons: Season[]; dex: Record<string, Mon> };
+export type BadgeData = { tours: Tournament[]; parts: Participation[]; matches: Match[]; seasons: Season[]; dex: Record<string, Mon>; completions?: Completion[] };
 
 /** Partidas decididas (sem folga) do treinador, da mais antiga para a mais nova. */
 const myMatches = (id: string, ms: Match[]) =>
@@ -40,6 +40,7 @@ export function badgesFor(t: Trainer, d: BadgeData): Badge[] {
 
   const seasonTitles = d.seasons.filter((s) => s.champion_id === id);
   const n = (x: number) => (x > 1 ? `×${x}` : undefined);
+  const challenges = (d.completions || []).filter((c) => c.trainer_id === id).length;
 
   return [
     { id: "debut", icon: "🎒", name: tr("Estreia", "Debut"), desc: tr("Jogou o primeiro torneio.", "Played a first tournament."), got: played.size >= 1 },
@@ -53,5 +54,6 @@ export function badgesFor(t: Trainer, d: BadgeData): Badge[] {
     { id: "streak", icon: "🔥", name: tr("Embalado", "On fire"), desc: tr("Venceu 5 partidas seguidas.", "Won 5 matches in a row."), got: best >= 5, detail: `${Math.min(best, 5)}/5` },
     { id: "gladiator", icon: "⚔️", name: tr("Gladiador", "Gladiator"), desc: tr("Venceu 10 partidas.", "Won 10 matches."), got: wins >= 10, detail: `${Math.min(wins, 10)}/10` },
     { id: "season", icon: "🌟", name: tr("Mestre da temporada", "Season master"), desc: tr("Terminou uma temporada em 1º no ranking.", "Finished a season at the top of the ranking."), got: seasonTitles.length > 0, detail: seasonTitles.map((s) => s.name).join(", ") || undefined },
+    { id: "challenger", icon: "🎯", name: tr("Desafiante", "Challenger"), desc: tr("Cumpriu 3 desafios da semana.", "Completed 3 weekly challenges."), got: challenges >= 3, detail: `${Math.min(challenges, 3)}/3` },
   ];
 }

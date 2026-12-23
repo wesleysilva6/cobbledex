@@ -1,16 +1,26 @@
-// Roleta: sorteia Pokémon, itens, elementos, naturezas, treinadores da Arena ou uma lista própria.
-// O sorteio usa crypto.getRandomValues (uniforme); a roda só anima até o resultado já escolhido.
+// Roleta: sorteia Pokémon, itens, elementos, naturezas, treinadores da Arena ou uma lista própria (com peso por opção).
+// O sorteio usa crypto.getRandomValues (uniforme, proporcional ao peso); a roda só anima até o resultado já escolhido.
+// Modo ao vivo: quem gira (admin ou treinador com PIN) grava o sorteio no banco e todo mundo com a página aberta vê a mesma roda girar.
 import { useEffect, useMemo, useRef, useState, type CSSProperties } from "react";
 import { Link } from "react-router-dom";
 import { tr, EN } from "../lib/i18n";
 import { Ic } from "../lib/icons";
-import { PageHead, ErrorBox, Select, Switch, TYPES, typeName, TypeBadge, TypeChip, iconSrc, itemSrc, norm, copyText, useQs, STAT_SHORT, type Opt } from "../lib/ui";
+import { PageHead, ErrorBox, Select, Switch, TYPES, typeName, TypeBadge, TypeChip, iconSrc, itemSrc, norm, copyText, useQs, STAT_SHORT, toast, type Opt } from "../lib/ui";
 import { typeSvg } from "../lib/typeicons";
 import { useAsync, getDex, getItems, getMisc, type Mon, type Any } from "../lib/data";
+import { parseItems, pickIndex, sliceAngles, chances } from "../lib/wheel";
+import { useAuth } from "../arena/auth";
+import {
+  supabase, listTrainers, listWheelLists, saveWheelList, deleteWheelList, adminSaveWheelList, adminDeleteWheelList, liveSpin, lastSpin,
+  LEGEND_LABELS, type WheelList, type Trainer,
+} from "../arena/api";
+import { WhoAmI, useMe } from "../arena/me";
 
 type Mode = "pokemon" | "item" | "type" | "nature" | "trainer" | "custom";
-type Entry = { key: string; label: string; color: string; img?: string; pixel?: boolean; round?: boolean; tp?: string; types?: string[]; sub?: string; link?: string };
-type Hist = { mode: Mode; e: Entry; at: number };
+type Entry = { key: string; label: string; color: string; w?: number; img?: string; pixel?: boolean; round?: boolean; tp?: string; types?: string[]; sub?: string; link?: string };
+type Hist = { mode: Mode; e: Entry; at: number; live?: boolean };
+/** Uma volta da roda: as fatias mostradas, qual ganhou, onde o ponteiro para dentro da fatia e quanto tempo gira. */
+type Round = { entries: Entry[]; win: number; jitter: number; secs: number; mode: Mode; nonce?: string };
 
 const MODES: [Mode, string, string, string][] = [
   ["pokemon", "dex", "Pokémon", "Pokémon"],
@@ -20,13 +30,13 @@ const MODES: [Mode, string, string, string][] = [
   ["trainer", "users", "Treinadores", "Trainers"],
   ["custom", "edit", "Personalizada", "Custom"],
 ];
+const modeName = (m: Mode) => { const x = MODES.find(([k]) => k === m) || MODES[0]; return tr(x[2], x[3]); };
 const MAX = 24; // fatias visíveis; com mais opções a roda mostra uma amostra que inclui o sorteado
 const PALETTE = ["#ff5a4e", "#f7c548", "#2fc4a5", "#5aa3ff", "#a66bff", "#ff7eb6", "#ff9a4d", "#6fcf5a"];
-const LEGEND = ["legendary", "mythical", "restricted", "ultra_beast", "paradox"];
 const GROUPS: Record<string, [string, string, (p: Mon) => boolean]> = {
   all: ["Todos", "All", () => true],
-  nolegend: ["Sem lendários e míticos", "No legendaries/mythicals", (p) => !p.labels?.some((l) => LEGEND.includes(l))],
-  legend: ["Só lendários e míticos", "Only legendaries/mythicals", (p) => !!p.labels?.some((l) => LEGEND.includes(l))],
+  nolegend: ["Sem lendários e míticos", "No legendaries/mythicals", (p) => !p.labels?.some((l) => LEGEND_LABELS.includes(l))],
+  legend: ["Só lendários e míticos", "Only legendaries/mythicals", (p) => !!p.labels?.some((l) => LEGEND_LABELS.includes(l))],
   starter: ["Só iniciais", "Only starters", (p) => !!p.labels?.includes("starter")],
   baby: ["Só bebês", "Only babies", (p) => !!p.labels?.includes("baby")],
   fossil: ["Só fósseis", "Only fossils", (p) => !!p.labels?.includes("fossil")],
@@ -56,7 +66,15 @@ const sampleOf = (xs: Entry[], keep?: Entry) => {
   if (keep) rest.splice(rnd(rest.length + 1), 0, keep);
   return rest;
 };
+const weightOf = (e: Entry) => e.w ?? 1;
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+/** Sorteio recebido do banco: só aceita links internos e imagens do próprio site/https. */
+const clean = (e: Entry): Entry => ({
+  ...e, label: String(e.label ?? "?").slice(0, 80), color: String(e.color ?? "#888").slice(0, 40),
+  link: typeof e.link === "string" && e.link.startsWith("/") && !e.link.startsWith("//") ? e.link : undefined,
+  img: typeof e.img === "string" && (/^\/[^/]/.test(e.img) || e.img.startsWith("https://")) ? e.img : undefined,
+  w: Math.max(1, Math.min(20, Number(e.w) || 1)),
+});
 
 let actx: AudioContext | null = null;
 function beep(freq: number, dur: number, vol: number, type: OscillatorType = "triangle") {
@@ -73,6 +91,10 @@ export default function Wheel() {
   const qs = useQs();
   const mode = (MODES.some(([m]) => m === qs.get("m")) ? qs.get("m") : "pokemon") as Mode;
   const setMode = (m: Mode) => qs.set({ m: m === "pokemon" ? null : m });
+  const live = qs.get("live") === "1";
+  const setLive = (v: boolean) => qs.set({ live: v ? "1" : null });
+  const { isAdmin } = useAuth();
+  const me = useMe();
 
   // dados só do modo atual (o "mode" junto evita mostrar dados do modo anterior enquanto carrega)
   const src = useAsync<{ mode: Mode; data: Any }>(async () => ({
@@ -80,26 +102,32 @@ export default function Wheel() {
     data: mode === "pokemon" ? await getDex()
       : mode === "item" ? await getItems()
       : mode === "nature" ? (await getMisc()).natures
-      : mode === "trainer" ? await import("../arena/api").then((m) => m.listTrainers())
+      : mode === "trainer" ? await listTrainers()
       : null,
   }), [mode]);
   const data = src.data?.mode === mode ? src.data.data : undefined;
   const ready = mode === "type" || mode === "custom" || data !== undefined;
+  // treinadores (para o "quem é você") e listas da turma
+  const [listsRev, setListsRev] = useState(0);
+  const people = useAsync(() => (live || mode === "custom" ? listTrainers() : Promise.resolve([] as Trainer[])), [live, mode]);
+  const lists = useAsync(() => (mode === "custom" ? listWheelLists() : Promise.resolve([] as WheelList[])), [mode, listsRev]);
 
   // filtros
   const [ptype, setPtype] = useState("");
   const [gen, setGen] = useState("");
   const [group, setGroup] = useState("all");
+  const [uniqueTypes, setUniqueTypes] = useState(false);
   const [mod, setMod] = useState("all");
   const [iq, setIq] = useState("");
   const [offTypes, setOffTypes] = useState<string[]>([]);
   const [offTrainers, setOffTrainers] = useState<string[]>([]);
   const [custom, setCustom] = useState(() => localStorage.getItem(CUSTOM_KEY) ?? tr("Pizza\nHambúrguer\nSushi\nAçaí", "Pizza\nBurger\nSushi\nTacos"));
+  const [loaded, setLoaded] = useState<WheelList | null>(null);
   useEffect(() => { localStorage.setItem(CUSTOM_KEY, custom); }, [custom]);
 
   const pool = useMemo<Entry[]>(() => {
     if (mode === "type") return TYPES.filter((tp) => !offTypes.includes(tp)).map((tp) => ({ key: tp, label: typeName(tp), color: `var(--t-${tp})`, tp, link: "/types" }));
-    if (mode === "custom") return custom.split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 200).map((s, i) => ({ key: `${i}:${s}`, label: s, color: PALETTE[i % PALETTE.length] }));
+    if (mode === "custom") return parseItems(custom).map((it, i) => ({ key: `${i}:${it.label}`, label: it.label, w: it.w, color: PALETTE[i % PALETTE.length] }));
     if (!data) return [];
     if (mode === "pokemon") {
       const ok = GROUPS[group]?.[2] || (() => true);
@@ -118,7 +146,7 @@ export default function Wheel() {
         sub: n.plus ? `+${STAT_SHORT[STAT_IDX[n.plus]]} −${STAT_SHORT[STAT_IDX[n.minus]]}` : tr("neutra", "neutral"),
       }));
     }
-    return (data as Any[]).filter((t) => t.active && !offTrainers.includes(t.id))
+    return (data as Trainer[]).filter((t) => t.active && !offTrainers.includes(t.id))
       .map((t) => ({ key: t.id, label: t.name, color: `var(--t-${t.types[0] || "normal"})`, img: t.photo_url || undefined, round: true, types: t.types, link: `/trainer/${t.id}` }));
   }, [mode, data, ptype, gen, group, mod, iq, offTypes, offTrainers, custom]);
 
@@ -130,6 +158,7 @@ export default function Wheel() {
   useEffect(() => { localStorage.setItem(SOUND_KEY, sound ? "1" : "0"); }, [sound]);
   const out = useMemo(() => removed[mode] || [], [removed, mode]);
   const avail = useMemo(() => (noRepeat ? pool.filter((e) => !out.includes(e.key)) : pool), [pool, noRepeat, out]);
+  const weighted = avail.some((e) => weightOf(e) !== 1);
 
   // roda
   const [shown, setShown] = useState<Entry[]>([]);
@@ -139,11 +168,16 @@ export default function Wheel() {
   const [win, setWin] = useState<string | null>(null);
   const [batch, setBatch] = useState<Entry[]>([]);
   const [hist, setHist] = useState<Hist[]>([]);
+  const [liveInfo, setLiveInfo] = useState<string | null>(null);
   const rotRef = useRef(0);
   const busy = useRef(false); // trava contra clique duplo (o estado "spinning" só muda no próximo render)
+  const queue = useRef<Promise<void>>(Promise.resolve());
+  const myNonces = useRef(new Set<string>());
   const svgRef = useRef<SVGGElement>(null);
   const shownRef = useRef<Entry[]>([]);
   shownRef.current = shown;
+  const soundRef = useRef(sound);
+  soundRef.current = sound;
 
   useEffect(() => { if (!spinning) { setShown(sampleOf(avail)); setWin(null); } }, [avail]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => { setBatch([]); }, [mode]);
@@ -171,57 +205,155 @@ export default function Wheel() {
 
   const reduce = typeof matchMedia !== "undefined" && matchMedia("(prefers-reduced-motion: reduce)").matches;
 
-  async function spinTo(disp: Entry[], w: Entry, secs: number) {
+  async function spinTo(r: Round) {
     setWin(null);
-    setShown(disp);
+    setShown(r.entries);
     await sleep(40); // deixa o React desenhar as fatias novas antes de girar
-    const a = 360 / disp.length;
-    const idx = disp.indexOf(w);
-    const target = -(idx + 0.5) * a + (Math.random() - 0.5) * a * 0.7; // posição dentro da fatia é só visual
+    const sl = sliceAngles(r.entries.map(weightOf))[r.win];
+    const target = -(sl.start + sl.size / 2) + r.jitter * sl.size; // posição dentro da fatia é só visual
     const base = rotRef.current;
-    const turns = reduce ? 1 : Math.max(3, Math.round(secs * 1.3));
+    const turns = reduce ? 1 : Math.max(3, Math.round(r.secs * 1.3));
     const next = base + turns * 360 + ((((target - base) % 360) + 360) % 360);
     rotRef.current = next;
-    setDur(reduce ? 0.8 : secs);
+    setDur(reduce ? 0.8 : r.secs);
     setRot(next);
-    await sleep((reduce ? 0.8 : secs) * 1000 + 60);
-    setWin(w.key);
+    await sleep((reduce ? 0.8 : r.secs) * 1000 + 60);
+    setWin(r.entries[r.win].key);
   }
 
-  async function go() {
-    if (busy.current || !avail.length) return;
+  /** Anima uma sequência de voltas (local ou recebida ao vivo) e registra os resultados. */
+  async function play(rounds: Round[], isLive: boolean) {
     busy.current = true;
-    if (sound) { actx ||= new AudioContext(); if (actx.state === "suspended") actx.resume(); }
     setSpinning(true);
     setBatch([]);
     const picked: Entry[] = [];
-    const n = Math.min(+qty, avail.length);
-    for (let k = 0; k < n; k++) {
-      const left = avail.filter((e) => !picked.includes(e));
-      if (!left.length) break;
-      const w = left[rnd(left.length)];
-      await spinTo(sampleOf(left, w), w, k === 0 ? 4.6 : 2.6);
+    for (let k = 0; k < rounds.length; k++) {
+      await spinTo(rounds[k]);
+      const w = rounds[k].entries[rounds[k].win];
       picked.push(w);
       setBatch([...picked]);
-      setHist((h) => [{ mode, e: w, at: Date.now() }, ...h].slice(0, 30));
-      if (sound) ding();
-      if (k < n - 1) await sleep(900);
+      setHist((h) => [{ mode: rounds[k].mode, e: w, at: Date.now(), live: isLive }, ...h].slice(0, 30));
+      if (soundRef.current) ding();
+      if (k < rounds.length - 1) await sleep(900);
     }
-    if (noRepeat) setRemoved((r) => ({ ...r, [mode]: [...(r[mode] || []), ...picked.map((e) => e.key)] }));
     busy.current = false;
     setSpinning(false);
+    return picked;
+  }
+
+  /** Escolhe os resultados antes de girar (peso, sem repetir, tipos diferentes no time). */
+  function draw(): Round[] {
+    const rounds: Round[] = [];
+    const picked: Entry[] = [];
+    const n = Math.min(+qty, avail.length);
+    for (let k = 0; k < n; k++) {
+      const usedTypes = new Set(picked.flatMap((e) => e.types || []));
+      let left = avail.filter((e) => !picked.includes(e));
+      if (mode === "pokemon" && uniqueTypes) left = left.filter((e) => !(e.types || []).some((tp) => usedTypes.has(tp)));
+      if (!left.length) break;
+      const w = left[pickIndex(left.map(weightOf), rnd)];
+      picked.push(w);
+      const entries = sampleOf(left, w);
+      rounds.push({ entries, win: entries.indexOf(w), jitter: (rnd(1000) / 1000 - 0.5) * 0.7, secs: k === 0 ? 4.6 : 2.6, mode });
+    }
+    return rounds;
+  }
+
+  const canLive = isAdmin || !!me;
+  async function go() {
+    if (busy.current || !avail.length) return;
+    if (live && !canLive) { toast(tr("Para girar ao vivo, entre com seu PIN (ou como admin).", "To spin live, sign in with your PIN (or as admin).")); return; }
+    if (sound) { actx ||= new AudioContext(); if (actx.state === "suspended") actx.resume(); }
+    const rounds = draw();
+    if (!rounds.length) { toast(tr("Não sobrou opção que caiba na regra (tipos diferentes).", "No option left that fits the rule (different types).")); return; }
+    if (live) {
+      busy.current = true;
+      const nonce = crypto.randomUUID();
+      rounds[0].nonce = nonce;
+      myNonces.current.add(nonce);
+      const title = mode === "custom" && loaded ? loaded.name : modeName(mode);
+      try { await liveSpin(me?.id ?? null, me?.pin ?? "", title, rounds); }
+      catch (x) { busy.current = false; myNonces.current.delete(nonce); toast((x as Error).message); return; }
+      setLiveInfo(tr(`Você girou ao vivo: ${title}`, `You spun live: ${title}`));
+    }
+    const picked = await play(rounds, live);
+    if (noRepeat) setRemoved((r) => ({ ...r, [mode]: [...(r[mode] || []), ...picked.map((e) => e.key)] }));
+  }
+
+  // ao vivo: recebe os sorteios dos outros e gira junto
+  const peopleById = useMemo(() => Object.fromEntries((people.data || []).map((t) => [t.id, t])), [people.data]);
+  const peopleRef = useRef(peopleById);
+  peopleRef.current = peopleById;
+  useEffect(() => {
+    if (!live) { setLiveInfo(null); return; }
+    let alive = true;
+    lastSpin().then((s) => {
+      if (!alive || !s) return;
+      const rs = (Array.isArray(s.rounds) ? s.rounds : []) as Round[];
+      const res = rs.map((r) => r.entries?.[r.win]?.label).filter(Boolean).join(", ");
+      if (res) setLiveInfo(tr(`Último sorteio ao vivo (${new Date(s.created_at).toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" })}): ${s.title || ""} → ${res}`, `Last live draw (${new Date(s.created_at).toLocaleTimeString("en-US", { hour: "2-digit", minute: "2-digit" })}): ${s.title || ""} → ${res}`));
+    }).catch(() => {});
+    const ch = supabase.channel(`wheel-live:${Math.random().toString(36).slice(2)}`)
+      .on("postgres_changes" as never, { event: "INSERT", schema: "public", table: "wheel_spins" }, (payload: { new: { rounds: unknown; title: string | null; by_trainer: string | null; by_admin: boolean } }) => {
+        const row = payload.new;
+        const rs = (Array.isArray(row.rounds) ? row.rounds : []).slice(0, 6).map((r: Round) => ({ ...r, entries: (r.entries || []).slice(0, MAX).map(clean), secs: Math.min(8, Math.max(1, Number(r.secs) || 3)), jitter: Math.max(-0.4, Math.min(0.4, Number(r.jitter) || 0)) }))
+          .filter((r: Round) => r.entries.length && r.win >= 0 && r.win < r.entries.length);
+        if (!rs.length || (rs[0].nonce && myNonces.current.has(rs[0].nonce))) return;
+        const who = row.by_trainer ? peopleRef.current[row.by_trainer]?.name : null;
+        setLiveInfo(tr(`${who || (row.by_admin ? "O admin" : "Alguém")} está girando: ${row.title || ""}`, `${who || (row.by_admin ? "The admin" : "Someone")} is spinning: ${row.title || ""}`));
+        queue.current = queue.current.then(() => play(rs, true).then(() => undefined));
+      })
+      .subscribe();
+    return () => { alive = false; supabase.removeChannel(ch); };
+  }, [live]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  // listas da turma
+  const ownsLoaded = !!loaded && (isAdmin || (!!me && loaded.created_by === me.id));
+  async function saveList(asNew: boolean) {
+    const items = custom.split("\n").map((s) => s.trim()).filter(Boolean).slice(0, 200);
+    const name = asNew || !loaded ? prompt(tr("Nome da lista (todos da turma vão ver):", "List name (everyone will see it):"), loaded?.name || "")?.trim() : loaded.name;
+    if (!name) return;
+    try {
+      const id = asNew ? null : loaded?.id ?? null;
+      if (isAdmin) await adminSaveWheelList(id, name, items);
+      else if (me) await saveWheelList(me.id, me.pin, id, name, items);
+      else { toast(tr("Entre com seu PIN para salvar na turma.", "Sign in with your PIN to share lists.")); return; }
+      toast(tr("Lista salva para a turma!", "List shared with everyone!"));
+      setListsRev((x) => x + 1);
+      if (!id) setLoaded(null);
+    } catch (x) { toast((x as Error).message); }
+  }
+  async function removeList() {
+    if (!loaded || !confirm(tr(`Apagar a lista "${loaded.name}" da turma?`, `Delete the shared list "${loaded.name}"?`))) return;
+    try {
+      if (isAdmin) await adminDeleteWheelList(loaded.id); else if (me) await deleteWheelList(me.id, me.pin, loaded.id);
+      toast(tr("Lista apagada.", "List deleted.")); setLoaded(null); setListsRev((x) => x + 1);
+    } catch (x) { toast((x as Error).message); }
   }
 
   const gens: Opt[] = [{ value: "", label: tr("Todas as gerações", "All generations") }, ...[1, 2, 3, 4, 5, 6, 7, 8, 9].map((g) => ({ value: String(g), label: `${tr("Geração", "Generation")} ${g}` }))];
   const typesOpt: Opt[] = [{ value: "", label: tr("Qualquer elemento", "Any type") }, ...TYPES.map((tp) => ({ value: tp, label: typeName(tp), color: `var(--t-${tp})` }))];
   const toggle = (xs: string[], x: string) => (xs.includes(x) ? xs.filter((y) => y !== x) : [...xs, x]);
-  const team = batch.filter((e) => e.types && mode === "pokemon").map((e) => e.key);
+  const team = batch.filter((e) => e.types && e.link?.startsWith("/pokemon/")).map((e) => e.key);
+  const pct = chances(avail.map(weightOf));
+  const listName = (l: WheelList) => `${l.name}${l.created_by && peopleById[l.created_by] ? ` · ${peopleById[l.created_by].name}` : ""}`;
 
   return (
     <>
       <PageHead title={tr("Roleta", "Wheel")} eyebrow={tr("Diversão", "Fun")}
         lead={tr("Sorteie Pokémon, itens, elementos, naturezas, treinadores da Arena ou uma lista sua. O resultado é sorteado de forma justa antes da roda girar.", "Draw Pokémon, items, types, natures, Arena trainers or your own list. The result is drawn fairly before the wheel spins.")}
-        right={<button className="btn" onClick={() => setSound(!sound)} aria-pressed={sound}><Ic n={sound ? "sound" : "mute"} /> {sound ? tr("Som ligado", "Sound on") : tr("Som desligado", "Sound off")}</button>} />
+        right={<div className="row" style={{ gap: 8 }}>
+          <button className={`btn${live ? " live-on" : ""}`} onClick={() => setLive(!live)} aria-pressed={live} disabled={spinning}><Ic n="live" /> {live ? tr("Ao vivo ligado", "Live on") : tr("Ao vivo", "Live")}</button>
+          <button className="btn" onClick={() => setSound(!sound)} aria-pressed={sound}><Ic n={sound ? "sound" : "mute"} /> {sound ? tr("Som ligado", "Sound on") : tr("Som desligado", "Sound off")}</button>
+        </div>} />
+
+      {live && <section className="card wheel-live">
+        <div className="wl-head"><span className="live-dot" /><b>{tr("Roleta ao vivo", "Live wheel")}</b>
+          <small className="muted">{tr("Todo mundo com esta página aberta vê a mesma roda girar e o mesmo resultado. Mande o link:", "Everyone with this page open sees the same spin and result. Share the link:")}</small>
+          <button className="btn ghost sm" onClick={() => copyText(`${location.origin}/wheel?live=1`)}><Ic n="copy" /> {tr("Copiar link", "Copy link")}</button></div>
+        {liveInfo && <p className="wl-info"><Ic n="info" /> {liveInfo}</p>}
+        {!isAdmin && people.data && <WhoAmI trainers={people.data} hint={tr("Qualquer um assiste. Para girar ao vivo, entre com seu PIN.", "Anyone can watch. To spin live, sign in with your PIN.")} />}
+      </section>}
 
       <div className="seg wrap wheel-modes">
         {MODES.map(([m, icon, pt, en]) => <button key={m} className={mode === m ? "on" : ""} disabled={spinning} onClick={() => setMode(m)}><Ic n={icon} /> {tr(pt, en)}</button>)}
@@ -236,8 +368,8 @@ export default function Wheel() {
               <button className="wheel-hub" onClick={go} disabled={spinning || !avail.length} aria-label={tr("Girar", "Spin")}><Ic n="ball" /></button>
             </div>
             <div className="wheel-actions">
-              <button className="btn primary wheel-go" onClick={go} disabled={spinning || !avail.length || !ready}>
-                <Ic n="wheel" /> {spinning ? tr("Girando…", "Spinning…") : +qty > 1 ? tr(`Sortear ${qty}`, `Draw ${qty}`) : tr("Girar a roleta", "Spin the wheel")}
+              <button className="btn primary wheel-go" onClick={go} disabled={spinning || !avail.length || !ready || (live && !canLive)}>
+                <Ic n={live ? "live" : "wheel"} /> {spinning ? tr("Girando…", "Spinning…") : live && !canLive ? tr("Assistindo ao vivo", "Watching live") : (live ? tr("Girar ao vivo", "Spin live") : +qty > 1 ? tr(`Sortear ${qty}`, `Draw ${qty}`) : tr("Girar a roleta", "Spin the wheel"))}
               </button>
               <small className="muted">
                 {!ready ? tr("Carregando…", "Loading…")
@@ -254,17 +386,23 @@ export default function Wheel() {
               </div>
               {!batch.length
                 ? <p className="muted">{spinning ? tr("Girando…", "Spinning…") : tr("Gire a roleta para sortear.", "Spin the wheel to draw.")}</p>
-                : <div className={`wr-list${batch.length > 1 ? " many" : ""}`}>{batch.map((e, i) => <ResultCard key={e.key} e={e} n={batch.length > 1 ? i + 1 : 0} />)}</div>}
+                : <div className={`wr-list${batch.length > 1 ? " many" : ""}`}>{batch.map((e, i) => <ResultCard key={e.key + i} e={e} n={batch.length > 1 ? i + 1 : 0} />)}</div>}
               {team.length > 1 && !spinning && <Link className="btn sm" to={`/team?t=${team.join(",")}`} style={{ marginTop: 12 }}><Ic n="ball" /> {tr("Abrir no Montador de time", "Open in Team builder")}</Link>}
             </section>
 
             <fieldset className="card wheel-opts" disabled={spinning}>
               <div className="card-title"><Ic n="grid" /><h2>{tr("Opções", "Options")}</h2></div>
-              {mode === "pokemon" && <div className="wo-grid">
-                <Select value={ptype} onChange={setPtype} options={typesOpt} ariaLabel={tr("Elemento", "Type")} />
-                <Select value={gen} onChange={setGen} options={gens} ariaLabel={tr("Geração", "Generation")} />
-                <Select value={group} onChange={setGroup} options={Object.entries(GROUPS).map(([k, v]) => ({ value: k, label: tr(v[0], v[1]) }))} ariaLabel={tr("Grupo", "Group")} />
-              </div>}
+              {mode === "pokemon" && <>
+                <div className="wo-grid">
+                  <Select value={ptype} onChange={setPtype} options={typesOpt} ariaLabel={tr("Elemento", "Type")} />
+                  <Select value={gen} onChange={setGen} options={gens} ariaLabel={tr("Geração", "Generation")} />
+                  <Select value={group} onChange={setGroup} options={Object.entries(GROUPS).map(([k, v]) => ({ value: k, label: tr(v[0], v[1]) }))} ariaLabel={tr("Grupo", "Group")} />
+                </div>
+                <div className="wo-row">
+                  <Switch label={tr("Sem repetir tipo entre os sorteados", "No shared types among the drawn")} checked={uniqueTypes} onChange={setUniqueTypes} />
+                  <button className="btn ghost sm" onClick={() => { setQty("6"); setUniqueTypes(true); if (group === "all") setGroup("nolegend"); }}><Ic n="dice" /> {tr("Time aleatório de 6", "Random team of 6")}</button>
+                </div>
+              </>}
               {mode === "item" && <div className="wo-grid">
                 <Select value={mod} onChange={setMod} options={Object.entries(MODS).map(([k, v]) => ({ value: k, label: v || tr("Todos os mods", "All mods") }))} ariaLabel="Mod" />
                 <input className="input" value={iq} onChange={(e) => setIq(e.target.value)} placeholder={tr("Nome contém… (ex.: ball, mint, berry)", "Name contains… (e.g. ball, mint, berry)")} />
@@ -273,13 +411,24 @@ export default function Wheel() {
                 {TYPES.map((tp) => <button key={tp} className={`wo-chip${offTypes.includes(tp) ? " off" : ""}`} style={{ "--tc": `var(--t-${tp})` } as CSSProperties} onClick={() => setOffTypes(toggle(offTypes, tp))}><TypeBadge tp={tp} /> {typeName(tp)}</button>)}
               </div>}
               {mode === "trainer" && (data ? <div className="wo-chips">
-                {(data as Any[]).filter((t) => t.active).map((t) => <button key={t.id} className={`wo-chip${offTrainers.includes(t.id) ? " off" : ""}`} style={{ "--tc": `var(--t-${t.types[0] || "normal"})` } as CSSProperties} onClick={() => setOffTrainers(toggle(offTrainers, t.id))}>{t.name}</button>)}
+                {(data as Trainer[]).filter((t) => t.active).map((t) => <button key={t.id} className={`wo-chip${offTrainers.includes(t.id) ? " off" : ""}`} style={{ "--tc": `var(--t-${t.types[0] || "normal"})` } as CSSProperties} onClick={() => setOffTrainers(toggle(offTrainers, t.id))}>{t.name}</button>)}
               </div> : <p className="muted">{tr("Carregando treinadores…", "Loading trainers…")}</p>)}
               {mode === "custom" && <>
-                <textarea className="input wo-text" rows={7} value={custom} onChange={(e) => setCustom(e.target.value)} placeholder={tr("Uma opção por linha", "One option per line")} />
-                <div className="wo-presets"><small className="muted">{tr("Prontas:", "Presets:")}</small>
-                  {PRESETS.map(([pt, en, v]) => <button key={pt} className="btn ghost sm" onClick={() => setCustom(v)}>{tr(pt, en)}</button>)}
+                <div className="wo-lists">
+                  <Select value={loaded?.id || ""} onChange={(id) => { const l = lists.data?.find((x) => x.id === id) || null; setLoaded(l); if (l) setCustom(l.items.join("\n")); }}
+                    placeholder={lists.data?.length ? tr("Listas da turma…", "Shared lists…") : tr("Nenhuma lista da turma ainda", "No shared lists yet")}
+                    options={(lists.data || []).map((l) => ({ value: l.id, label: listName(l) }))} ariaLabel={tr("Listas da turma", "Shared lists")} />
+                  {ownsLoaded && <button className="btn ghost sm" onClick={() => saveList(false)}><Ic n="check" /> {tr("Atualizar", "Update")}</button>}
+                  <button className="btn ghost sm" onClick={() => saveList(true)} title={tr("Salva esta lista para todos da turma usarem", "Saves this list for everyone")}><Ic n="plus" /> {tr("Salvar na turma", "Share")}</button>
+                  {ownsLoaded && <button className="btn ghost sm danger" onClick={removeList}><Ic n="trash" /></button>}
                 </div>
+                <textarea className="input wo-text" rows={7} value={custom} onChange={(e) => setCustom(e.target.value)} placeholder={tr("Uma opção por linha", "One option per line")} />
+                <small className="muted">{tr("Uma opção por linha. Para dar mais chance, ponha *peso no fim: “Pizza *3” vale 3 vezes.", "One option per line. For more chance, add *weight at the end: “Pizza *3” counts 3 times.")}</small>
+                <div className="wo-presets"><small className="muted">{tr("Prontas:", "Presets:")}</small>
+                  {PRESETS.map(([pt, en, v]) => <button key={pt} className="btn ghost sm" onClick={() => { setCustom(v); setLoaded(null); }}>{tr(pt, en)}</button>)}
+                </div>
+                {!isAdmin && !me && people.data && <WhoAmI trainers={people.data} hint={tr("Entre com seu PIN para salvar listas para a turma.", "Sign in with your PIN to share lists.")} />}
+                {weighted && <ul className="wo-odds">{avail.slice(0, 12).map((e, i) => <li key={e.key}><i style={{ background: e.color }} /><span>{e.label}</span><b>{Math.round(pct[i] * 100)}%</b></li>)}</ul>}
               </>}
               {(mode === "type" || mode === "trainer") && <small className="muted">{tr("Toque para tirar ou recolocar na roleta.", "Tap to remove from or put back on the wheel.")}</small>}
 
@@ -295,7 +444,7 @@ export default function Wheel() {
             {hist.length > 0 && <section className="card wheel-hist">
               <div className="card-title"><Ic n="clock" /><h2>{tr("Histórico", "History")}</h2><span className="spacer" />
                 <button className="btn ghost sm" onClick={() => setHist([])}><Ic n="trash" /> {tr("Limpar", "Clear")}</button></div>
-              <ol>{hist.map((h) => <li key={h.at + h.e.key}><Thumb e={h.e} /><span>{h.e.label}</span><small className="muted">{tr(...(MODES.find(([m]) => m === h.mode)!.slice(2) as [string, string]))} · {new Date(h.at).toLocaleTimeString(EN ? "en-US" : "pt-BR", { hour: "2-digit", minute: "2-digit" })}</small></li>)}</ol>
+              <ol>{hist.map((h) => <li key={h.at + h.e.key}><Thumb e={h.e} /><span>{h.e.label}</span><small className="muted">{h.live && <><Ic n="live" /> </>}{modeName(h.mode)} · {new Date(h.at).toLocaleTimeString(EN ? "en-US" : "pt-BR", { hour: "2-digit", minute: "2-digit" })}</small></li>)}</ol>
             </section>}
           </div>
         </div>
@@ -310,14 +459,13 @@ const pt = (deg: number, r: number) => { const a = (deg * Math.PI) / 180; return
 
 function WheelSvg({ entries, rot, dur, win, svgRef, onClick }: { entries: Entry[]; rot: number; dur: number; win: string | null; svgRef: React.Ref<SVGGElement>; onClick: () => void }) {
   const n = entries.length;
-  const a = 360 / Math.max(1, n);
+  const slices = sliceAngles(entries.map(weightOf));
   const pics = entries.some((e) => e.img || e.tp);
-  const arc = (r: number) => (2 * Math.PI * r) / Math.max(1, n); // largura da fatia no raio r
+  const arc = (r: number, size: number) => (2 * Math.PI * r * size) / 360; // largura da fatia no raio r
   const imgR = R * 0.79;
-  const img = Math.min(34, arc(imgR) * 0.78);
   const maxChars = pics ? 13 : 18;
   const longest = Math.min(maxChars, Math.max(6, ...entries.map((e) => e.label.length)));
-  const font = Math.max(4.5, Math.min(n <= 8 ? 15 : 9.5, arc(R * 0.55) * 0.55, ((pics ? 118 : 165) / longest) * 0.95));
+  const baseFont = Math.min(n <= 8 ? 15 : 9.5, ((pics ? 118 : 165) / longest) * 0.95);
   const centered = !pics && longest <= 9; // rótulos curtos (dado, sim/não…) ficam no meio da fatia
   return (
     <svg className="wheel-svg" viewBox="-104 -104 208 208" onClick={onClick} role="img" aria-label={entries.map((e) => e.label).join(", ")}>
@@ -326,10 +474,13 @@ function WheelSvg({ entries, rot, dur, win, svgRef, onClick }: { entries: Entry[
       <circle r={R + 3} className="wheel-rim" />
       {!n && <circle r={R} className="wheel-empty" />}
       {entries.map((e, i) => {
-        const s = i * a, mid = s + a / 2;
+        const { start: s, size: a } = slices[i];
+        const mid = s + a / 2;
+        const img = Math.min(34, arc(imgR, a) * 0.78);
+        const font = Math.max(4.5, Math.min(baseFont, arc(R * 0.55, a) * 0.55));
         const label = e.label.length > maxChars ? e.label.slice(0, maxChars - 1) + "…" : e.label;
         return (
-          <g key={e.key} className={`wheel-slice${win === e.key ? " win" : ""}${win && win !== e.key ? " dim" : ""}`}>
+          <g key={e.key + i} className={`wheel-slice${win === e.key ? " win" : ""}${win && win !== e.key ? " dim" : ""}`}>
             {n === 1 ? <circle r={R} style={{ fill: e.color }} />
               : <path d={`M0 0 L${pt(s, R)} A${R} ${R} 0 ${a > 180 ? 1 : 0} 1 ${pt(s + a, R)} Z`} style={{ fill: e.color }} />}
             <g transform={`rotate(${mid})`}>

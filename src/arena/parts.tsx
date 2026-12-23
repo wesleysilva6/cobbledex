@@ -5,7 +5,7 @@ import { tr } from "../lib/i18n";
 import { Ic } from "../lib/icons";
 import { TYPES, typeName, TypeIcon, TypeBadge, tcVar, cssVars, Select, MonImg, toast } from "../lib/ui";
 import { getDex, useAsync } from "../lib/data";
-import { supabase, q, uploadPhoto, type Trainer } from "./api";
+import { supabase, q, uploadPhoto, adminSetPin, trainersWithPin, type Trainer } from "./api";
 import type { Mon } from "../lib/data";
 export { Modal } from "../components/Modal";
 
@@ -62,6 +62,10 @@ export function TrainerForm({ initial, onDone }: { initial?: Trainer | null; onD
   const [active, setActive] = useState(initial?.active ?? true);
   const [photo, setPhoto] = useState(initial?.photo_url || "");
   const [file, setFile] = useState<File | null>(null);
+  const [pin, setPin] = useState("");
+  const [clearPin, setClearPin] = useState(false);
+  const { data: withPin } = useAsync(() => trainersWithPin());
+  const hasPin = !!initial && !!withPin?.includes(initial.id);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState("");
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : photo), [file, photo]);
@@ -73,6 +77,7 @@ export function TrainerForm({ initial, onDone }: { initial?: Trainer | null; onD
     e.preventDefault();
     if (!name.trim()) { setErr(tr("Dê um nome ao treinador.", "Give the trainer a name.")); return; }
     if (!types.length) { setErr(tr("Escolha pelo menos 1 elemento.", "Pick at least 1 element.")); return; }
+    if (pin && !/^\d{4,8}$/.test(pin)) { setErr(tr("O PIN precisa ter de 4 a 8 números.", "The PIN needs 4 to 8 digits.")); return; }
     setBusy(true); setErr("");
     try {
       const photo_url = file ? await uploadPhoto(file) : photo || null;
@@ -80,6 +85,7 @@ export function TrainerForm({ initial, onDone }: { initial?: Trainer | null; onD
       const saved = initial
         ? await q<Trainer>(supabase.from("trainers").update(row).eq("id", initial.id).select().single())
         : await q<Trainer>(supabase.from("trainers").insert(row).select().single());
+      if (pin) await adminSetPin(saved.id, pin); else if (clearPin) await adminSetPin(saved.id, "");
       toast(tr("Treinador salvo!", "Trainer saved!"));
       onDone(saved);
     } catch (x) { setErr((x as Error).message); } finally { setBusy(false); }
@@ -110,6 +116,15 @@ export function TrainerForm({ initial, onDone }: { initial?: Trainer | null; onD
           </div>
         </label>
         <label className="switch" style={{ alignSelf: "end" }}><input type="checkbox" checked={active} onChange={(e) => setActive(e.target.checked)} /> {tr("Ativo (aparece nos torneios)", "Active (shows up in tournaments)")}</label>
+      </div>
+      <div className="tf-block">
+        <div className="tf-label"><Ic n="lock" /> {tr("PIN do treinador", "Trainer PIN")} <small className="muted">{tr("(4 a 8 números · para o bolão, salvar listas e girar a roleta ao vivo)", "(4–8 digits · for predictions, saving lists and live wheel spins)")}</small></div>
+        <div className="row" style={{ gap: 8 }}>
+          <input className="input mono" style={{ maxWidth: 180 }} inputMode="numeric" autoComplete="off" maxLength={8} value={pin} onChange={(e) => { setPin(e.target.value.replace(/\D/g, "")); setClearPin(false); }} placeholder={hasPin ? tr("•••• (já tem)", "•••• (set)") : tr("novo PIN", "new PIN")} />
+          {hasPin && <span className="chip green"><Ic n="check" /> {tr("PIN definido", "PIN set")}</span>}
+          {hasPin && <label className="switch"><input type="checkbox" checked={clearPin} onChange={(e) => { setClearPin(e.target.checked); setPin(""); }} /> {tr("Apagar PIN", "Remove PIN")}</label>}
+        </div>
+        <small className="muted">{tr("O site guarda só uma versão embaralhada (não dá para ver o PIN depois). Esqueceu? Crie outro aqui.", "Only a hashed version is stored (the PIN can't be read back). Forgot it? Set a new one here.")}</small>
       </div>
       <label>{tr("Sobre / lema", "About / motto")}<textarea className="input" rows={3} value={bio} onChange={(e) => setBio(e.target.value)} maxLength={500} placeholder={tr("Especialista em Fogo, nunca perde uma revanche…", "Fire specialist, never loses a rematch…")} /></label>
       {err && <div className="form-err"><Ic n="warn" /> {err}</div>}

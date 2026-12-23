@@ -6,6 +6,7 @@ import { Ic } from "../lib/icons";
 import { MonImg, Types, dexNum, tcVar, cssVars, PageLoading, ErrorBox } from "../lib/ui";
 import { SearchBox } from "../components/SearchBox";
 import { useViewer } from "../components/useViewer";
+import { useCollection, toggle } from "../lib/collection";
 
 const FEATURED = ["charizard", "lucario", "gengar", "rayquaza", "garchomp", "greninja", "dragonite", "mewtwo", "umbreon", "sylveon", "tyranitar", "gardevoir", "lugia", "metagross", "zoroark", "decidueye", "togekiss", "salamence", "absol", "blaziken"];
 const TILES: [string, string, string, string, string][] = [
@@ -22,9 +23,26 @@ export const MonCard = ({ p, extra }: { p: Mon; extra?: React.ReactNode }) => (
     <MonImg p={p} alt={p.name} />
     <span className="name">{p.name}</span>
     <span className="types"><Types list={p.types} link={false} /></span>
+    <CollectionMarks id={p.id} />
     {extra}
   </Link>
 );
+
+/** Selos de favorito / capturado no canto do card. */
+function CollectionMarks({ id }: { id: string }) {
+  const { fav, caught } = useCollection();
+  if (!fav.has(id) && !caught.has(id)) return null;
+  return <span className="col-marks">{fav.has(id) && <i className="cm-fav" title={t("col_fav")}><Ic n="star" /></i>}{caught.has(id) && <i className="cm-caught" title={t("col_caught")}><Ic n="check" /></i>}</span>;
+}
+
+/** Botões "Favorito" e "Capturado" (página do Pokémon e tabela da Pokédex). */
+export function CollectionButtons({ id, compact = false }: { id: string; compact?: boolean }) {
+  const { fav, caught } = useCollection();
+  return <span className={`col-btns${compact ? " compact" : ""}`}>
+    <button type="button" className={`pill-btn col-fav${fav.has(id) ? " on" : ""}`} aria-pressed={fav.has(id)} onClick={() => toggle("fav", id)} title={t("col_fav")}><Ic n="star" />{!compact && <> {t("col_fav")}</>}</button>
+    <button type="button" className={`pill-btn col-caught${caught.has(id) ? " on" : ""}`} aria-pressed={caught.has(id)} onClick={() => toggle("caught", id)} title={t("col_caught")}><Ic n="check" />{!compact && <> {caught.has(id) ? t("col_caught") : t("col_catch")}</>}</button>
+  </span>;
+}
 
 export default function Home() {
   const { data, error } = useAsync(() => Promise.all([getMeta(), getDex()]));

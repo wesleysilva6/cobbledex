@@ -5,7 +5,8 @@ import { tr, locale } from "../lib/i18n";
 import { Ic } from "../lib/icons";
 import { PageHead, EmptyBox, PageLoading, ErrorBox, SearchInput, norm, MonImg, cssVars, TYPES, typeName, Select } from "../lib/ui";
 import { useAsync, dexById } from "../lib/data";
-import { listTrainers, getTrainer, listRanking, listTournaments, allParticipations, allMatches, listSeasons, sortRanking, supabase, q, useAuth, type Trainer } from "./api";
+import { listTrainers, getTrainer, listRanking, listTournaments, allParticipations, allMatches, listSeasons, listCompletions, sortRanking, nemesis, victim, perTournament, supabase, q, useAuth, type Trainer } from "./api";
+import { WLBars } from "./charts";
 import { badgesFor } from "./badges";
 import { Avatar, ElementChips, Modal, TrainerForm, ConfirmBtn, TeamStrip } from "./parts";
 
@@ -15,7 +16,7 @@ export default function Trainers() {
   const { isAdmin } = useAuth();
   const [sp, setSp] = useSearchParams();
   const [rev, setRev] = useState(0);
-  const { data, error } = useAsync(() => Promise.all([listTrainers(), listRanking(), dexById(), listTournaments(), allParticipations(), allMatches(), listSeasons()]), [rev]);
+  const { data, error } = useAsync(() => Promise.all([listTrainers(), listRanking(), dexById(), listTournaments(), allParticipations(), allMatches(), listSeasons(), listCompletions()]), [rev]);
   const [qq, setQ] = useState("");
   const [el, setEl] = useState("");
   const [edit, setEdit] = useState<Trainer | null | "new">(sp.get("new") === "1" ? "new" : null);
@@ -23,8 +24,8 @@ export default function Trainers() {
   const ranked = useMemo(() => (data ? sortRanking(data[1]) : []), [data]);
   if (error) return <ErrorBox error={error} />;
   if (!data) return <PageLoading />;
-  const [trainers, , dex, tours, parts, matches, seasons] = data;
-  const bd = { tours, parts, matches, seasons, dex };
+  const [trainers, , dex, tours, parts, matches, seasons, completions] = data;
+  const bd = { tours, parts, matches, seasons, dex, completions };
   const pos = Object.fromEntries(ranked.map((r, i) => [r.id, { ...r, pos: i + 1 }]));
   const n = norm(qq);
   const list = trainers.filter((t) => (!n || norm(t.name + " " + (t.nickname || "")).includes(n)) && (!el || t.types.includes(el)));
@@ -77,12 +78,15 @@ export function TrainerPage() {
   const nav = useNavigate();
   const [rev, setRev] = useState(0);
   const [editing, setEditing] = useState(false);
-  const { data, error } = useAsync(() => Promise.all([getTrainer(id), listRanking(), listTournaments(), allParticipations(), allMatches(), listTrainers(), dexById(), listSeasons()]), [id, rev]);
+  const { data, error } = useAsync(() => Promise.all([getTrainer(id), listRanking(), listTournaments(), allParticipations(), allMatches(), listTrainers(), dexById(), listSeasons(), listCompletions()]), [id, rev]);
   if (error) return <ErrorBox error={error} />;
   if (!data) return <PageLoading />;
-  const [t, rank, tours, parts, everyMatch, trainers, dex, seasons] = data;
+  const [t, rank, tours, parts, everyMatch, trainers, dex, seasons, completions] = data;
   const matches = everyMatch.filter((m) => m.a_id === t.id || m.b_id === t.id);
-  const badges = badgesFor(t, { tours, parts, matches: everyMatch, seasons, dex });
+  const badges = badgesFor(t, { tours, parts, matches: everyMatch, seasons, dex, completions });
+  const perTour = perTournament(t.id, everyMatch, tours);
+  const nem = nemesis(t.id, everyMatch), vic = victim(t.id, everyMatch);
+  const myChallenges = completions.filter((c) => c.trainer_id === t.id).length;
   const teamIn = (tid: string) => parts.find((p) => p.tournament_id === tid && p.trainer_id === t.id)?.team || [];
   const usage = (() => { const c = new Map<string, number>(); for (const p of parts) if (p.trainer_id === t.id) for (const m of p.team) c.set(m, (c.get(m) || 0) + 1); return [...c.entries()].sort((a, b) => b[1] - a[1]).slice(0, 6); })();
   const ranked = sortRanking(rank);
@@ -121,6 +125,7 @@ export function TrainerPage() {
         <div className="sc-gold"><b>{r?.titles ?? 0}</b><span>{tr("títulos", "titles")}</span></div>
         <div className="sc-silver"><b>{r?.runner_ups ?? 0}</b><span>{tr("vices", "runner-ups")}</span></div>
         <div className="sc-bronze"><b>{r?.thirds ?? 0}</b><span>{tr("3º lugares", "3rd places")}</span></div>
+        <div className="sc-ch"><b>{myChallenges}</b><span>{tr("desafios", "challenges")}</span></div>
         <div className="sc-wl"><b>{r?.wins ?? 0}<small>–{r?.losses ?? 0}</small></b><span>{tr("vitórias–derrotas", "wins–losses")}{total ? ` · ${Math.round(((r?.wins ?? 0) / total) * 100)}%` : ""}</span></div>
       </div>
 
@@ -142,6 +147,19 @@ export function TrainerPage() {
           })}</ul> : <p className="muted">{tr("Nenhuma partida registrada.", "No matches recorded.")}</p>}
         </section>
       </div>
+      {perTour.length > 0 && <div className="grid cols-2 section">
+        <section className="card">
+          <div className="card-title"><Ic n="chart" /><h2>{tr("Desempenho por torneio", "Results by tournament")}</h2></div>
+          <WLBars rows={perTour.map((x) => ({ key: x.id, label: <Link to={`/tournament/${x.id}`}>{x.name}</Link>, wins: x.wins, losses: x.losses, tip: tr(`${x.name}: ${x.wins} vitória(s), ${x.losses} derrota(s)`, `${x.name}: ${x.wins} win(s), ${x.losses} loss(es)`) }))} />
+        </section>
+        <section className="card">
+          <div className="card-title"><Ic n="sword" /><h2>{tr("Carrasco e freguês", "Nemesis and victim")}</h2></div>
+          <div className="nv-cards">
+            <div className="nv-card bad"><small>{tr("Carrasco", "Nemesis")}</small>{nem && byId[nem.id] ? <Link to={`/versus?a=${t.id}&b=${nem.id}`}><Avatar t={byId[nem.id]} size={52} /><b>{byId[nem.id].name}</b><span className="muted">{tr(`venceu ${t.name} ${nem.losses}×`, `beat ${t.name} ${nem.losses}×`)}</span></Link> : <span className="muted">{tr("ninguém ainda", "nobody yet")}</span>}</div>
+            <div className="nv-card good"><small>{tr("Freguês", "Favourite victim")}</small>{vic && byId[vic.id] ? <Link to={`/versus?a=${t.id}&b=${vic.id}`}><Avatar t={byId[vic.id]} size={52} /><b>{byId[vic.id].name}</b><span className="muted">{tr(`perdeu para ${t.name} ${vic.wins}×`, `lost to ${t.name} ${vic.wins}×`)}</span></Link> : <span className="muted">{tr("ninguém ainda", "nobody yet")}</span>}</div>
+          </div>
+        </section>
+      </div>}
       {editing && <Modal title={tr("Editar treinador", "Edit trainer")} onClose={() => setEditing(false)} wide><TrainerForm initial={t} onDone={(s) => { setEditing(false); if (s) setRev((x) => x + 1); }} /></Modal>}
       <section className="card section">
         <div className="card-title"><Ic n="badge" /><h2>{tr("Conquistas", "Achievements")}</h2><span className="spacer" /><span className="count"><b>{badges.filter((x) => x.got).length}</b>/{badges.length}</span></div>

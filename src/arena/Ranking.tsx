@@ -86,14 +86,14 @@ export default function Ranking() {
           </div>
         )}
         <div className="table-wrap"><table className="rank-table">
-          <thead><tr><th className="num">#</th><th>{tr("Treinador", "Trainer")}</th><th>{tr("Elemento", "Element")}</th><th className="num" title={tr("Títulos", "Titles")}>🥇</th><th className="num" title={tr("Vices", "Runner-ups")}>🥈</th><th className="num" title={tr("3º lugares", "3rd places")}>🥉</th><th className="num">{tr("V–D", "W–L")}</th><th className="num">{tr("Torneios", "Tourn.")}</th><th className="num">{tr("Pontos", "Points")}</th></tr></thead>
+          <thead><tr><th className="num">#</th><th>{tr("Treinador", "Trainer")}</th><th>{tr("Elemento", "Element")}</th><th className="num" title={tr("Títulos", "Titles")}>🥇</th><th className="num" title={tr("Vices", "Runner-ups")}>🥈</th><th className="num" title={tr("3º lugares", "3rd places")}>🥉</th><th className="num">{tr("V–D", "W–L")}</th><th className="num">{tr("Torneios", "Tourn.")}</th><th className="num" title={tr("Desafios cumpridos", "Challenges completed")}>🎯</th><th className="num">{tr("Pontos", "Points")}</th></tr></thead>
           <tbody>{rows.map((r: RankRow, i) => (
             <tr key={r.id} className={i === 0 && r.points > 0 ? "top" : undefined}>
               <td className="num"><b>{i + 1}</b></td>
               <td><Link className="trainer-link" to={`/trainer/${r.id}`}><Avatar t={r} size={34} /><span><b>{r.name}</b>{i === 0 && r.points > 0 && <small className="master"><Ic n="crown" /> {title}</small>}</span></Link></td>
               <td><ElementChips types={r.types} /></td>
               <td className="num">{r.titles}</td><td className="num">{r.runner_ups}</td><td className="num">{r.thirds}</td>
-              <td className="num">{r.wins}–{r.losses}</td><td className="num">{r.tournaments}</td>
+              <td className="num">{r.wins}–{r.losses}</td><td className="num">{r.tournaments}</td><td className="num">{r.challenges ?? 0}</td>
               <td className="num"><b className="pts">{r.points}</b></td>
             </tr>
           ))}</tbody>
@@ -126,8 +126,8 @@ export default function Ranking() {
       <div className="card section rank-rules">
         <div className="card-title"><Ic n="info" /><h2>{tr("Como os pontos são contados", "How points are counted")}</h2></div>
         <p className="muted" style={{ margin: 0 }}>{tr(
-          `Por padrão: campeão +${P["1"]}, vice +${P["2"]}, 3º lugar +${P["3"]} e +${P.win} por partida vencida (folga não conta; vitórias de torneios em andamento já contam). Cada torneio pode ter seus próprios valores. Empate no total: mais títulos, depois mais vices, mais vitórias e menos derrotas. A cada temporada o ranking começa do zero e o 1º colocado entra para o Hall dos Mestres; a aba “Geral” soma tudo.`,
-          `By default: champion +${P["1"]}, runner-up +${P["2"]}, 3rd place +${P["3"]} and +${P.win} per match won (byes don't count; wins in running tournaments already count). Each tournament can set its own values. Ties: more titles, then more runner-ups, more wins and fewer losses. Every season the ranking starts from zero and the leader joins the Hall of Masters; the “All-time” tab adds everything up.`)}</p>
+          `Por padrão: campeão +${P["1"]}, vice +${P["2"]}, 3º lugar +${P["3"]} e +${P.win} por partida vencida (folga não conta; vitórias de torneios em andamento já contam). Desafios da semana cumpridos também somam os pontos de cada desafio. Cada torneio pode ter seus próprios valores. Empate no total: mais títulos, depois mais vices, mais vitórias e menos derrotas. A cada temporada o ranking começa do zero e o 1º colocado entra para o Hall dos Mestres; a aba “Geral” soma tudo.`,
+          `By default: champion +${P["1"]}, runner-up +${P["2"]}, 3rd place +${P["3"]} and +${P.win} per match won (byes don't count; wins in running tournaments already count). Completed weekly challenges add their points too. Each tournament can set its own values. Ties: more titles, then more runner-ups, more wins and fewer losses. Every season the ranking starts from zero and the leader joins the Hall of Masters; the “All-time” tab adds everything up.`)}</p>
       </div>
 
       {creating && <Modal title={tr("Nova temporada", "New season")} onClose={closeModal}><NewSeasonForm seasons={seasons!} onDone={(s) => { closeModal(); if (s) { setRev((x) => x + 1); setSp({}, { replace: true }); } }} /></Modal>}

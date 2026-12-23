@@ -66,7 +66,7 @@ function ChangePassword({ onDone }: { onDone: () => void }) {
   );
 }
 
-type Settings = { discord_webhook: string; site_url: string; notify_matches: string; notify_start: string; notify_finish: string };
+type Settings = { discord_webhook: string; site_url: string; notify_matches: string; notify_start: string; notify_finish: string; notify_reminders: string; notify_challenges: string };
 /** Avisos automáticos no Discord (o banco manda a mensagem quando sai resultado, começa ou termina torneio). */
 function Notifications({ onDone }: { onDone: () => void }) {
   const [s, setS] = useState<Settings | null>(null);
@@ -97,6 +97,8 @@ function Notifications({ onDone }: { onDone: () => void }) {
         {sw("notify_matches", tr("⚔️ Cada resultado de partida", "⚔️ Every match result"))}
         {sw("notify_start", tr("🔥 Quando um torneio começa", "🔥 When a tournament starts"))}
         {sw("notify_finish", tr("🏆 Campeão e pódio no fim do torneio", "🏆 Champion and podium when it ends"))}
+        {sw("notify_reminders", tr("⏰ Lembrete 1 hora antes de cada partida marcada", "⏰ Reminder 1 hour before each scheduled match"))}
+        {sw("notify_challenges", tr("🎯 Quando sai um desafio novo", "🎯 When a new challenge is posted"))}
       </div>
       <label>{tr("Endereço do site (vai nos links)", "Site address (used in links)")}<input className="input mono" value={s.site_url} onChange={(e) => set("site_url", e.target.value)} /></label>
       <div className="notice"><Ic n="info" /><div>{tr("WhatsApp não aceita mensagens automáticas de graça; para ele, use o botão “WhatsApp” na página do torneio, que monta o resumo pronto para mandar.", "WhatsApp doesn't allow free automated messages; use the “WhatsApp” button on the tournament page, which prepares a summary to send.")}</div></div>
@@ -112,7 +114,7 @@ function Notifications({ onDone }: { onDone: () => void }) {
 /** Baixa tudo da Arena num JSON (para guardar uma cópia). */
 async function downloadBackup() {
   const sb = await loadClient();
-  const tables = ["seasons", "trainers", "tournaments", "tournament_participants", "matches"] as const;
+  const tables = ["seasons", "trainers", "tournaments", "tournament_participants", "matches", "challenges", "challenge_completions", "predictions", "wheel_lists"] as const;
   const out: Record<string, unknown> = { app: "CobbleDex Arena", exported_at: new Date().toISOString() };
   for (const t of tables) {
     const { data, error } = await sb.from(t).select("*");
@@ -166,6 +168,7 @@ export function AdminMenu() {
           {isAdmin && <>
             <button role="menuitem" onClick={() => go("/trainers?new=1")}><Ic n="users" /> {tr("Cadastrar treinador", "Register trainer")}</button>
             <button role="menuitem" onClick={() => go("/tournaments?new=1")}><Ic n="trophy" /> {tr("Criar torneio", "Create tournament")}</button>
+            <button role="menuitem" onClick={() => go("/challenges?new=1")}><Ic n="target" /> {tr("Criar desafio", "Create challenge")}</button>
             <button role="menuitem" onClick={() => go("/ranking?season=new")}><Ic n="medal" /> {tr("Nova temporada", "New season")}</button>
             <div className="am-sep" />
             <button role="menuitem" onClick={() => { setOpen(false); setModal("notify"); }}><Ic n="bell" /> {tr("Avisos no Discord", "Discord alerts")}</button>

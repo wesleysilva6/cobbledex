@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { getDex, getAbilities, useAsync, type Mon, type Any } from "../lib/data";
-import { t, loc } from "../lib/i18n";
+import { t, tr, loc } from "../lib/i18n";
 import { Ic } from "../lib/icons";
 import { MonImg, Types, TYPES, typeName, labelName, bucketName, BUCKET_KEYS, STAT_SHORT, norm, useQs, useDebounced, Paged, PageHead, Field, SearchInput, Switch, EmptyBox, Select, PageLoading, ErrorBox } from "../lib/ui";
-import { MonCard } from "./Home";
+import { MonCard, CollectionButtons } from "./Home";
+import { useCollection } from "../lib/collection";
 
 const tot = (p: Mon) => (p.st || []).reduce((a: number, b: number) => a + b, 0);
 type SortFn = (a: Mon, b: Mon) => number;
@@ -22,7 +23,7 @@ export default function Pokedex() {
   return <DexView dex={data[0]} abilities={data[1]} />;
 }
 
-const KEYS = ["q", "type", "type2", "gen", "label", "rare", "ab", "all", "spawn", "sort", "mode"] as const;
+const KEYS = ["q", "type", "type2", "gen", "label", "rare", "ab", "all", "spawn", "sort", "mode", "col"] as const;
 type State = Record<(typeof KEYS)[number], string>;
 
 function DexView({ dex, abilities }: { dex: Mon[]; abilities: Record<string, Any> }) {
@@ -35,6 +36,9 @@ function DexView({ dex, abilities }: { dex: Mon[]; abilities: Record<string, Any
   useEffect(() => { if (urlQ !== written.current) { written.current = urlQ; setS((x) => ({ ...x, q: urlQ })); } }, [urlQ]);
   const upd = (k: keyof State, v: string | boolean) => setS((x) => ({ ...x, [k]: typeof v === "boolean" ? (v ? "1" : "") : v }));
   const dq = useDebounced(s.q, 120);
+  const { fav, caught } = useCollection();
+  const implCount = useMemo(() => dex.filter((d) => d.impl).length, [dex]);
+  const caughtImpl = useMemo(() => dex.filter((d) => d.impl && caught.has(d.id)).length, [dex, caught]);
   const sort = s.sort || "num", mode = s.mode || "grid";
 
   const labels = useMemo(() => [...new Set(dex.flatMap((d) => d.labels || []))].filter(labelName).sort((a, b) => labelName(a)!.localeCompare(labelName(b)!)), [dex]);
@@ -55,16 +59,19 @@ function DexView({ dex, abilities }: { dex: Mon[]; abilities: Record<string, Any
       if (s.label && !(d.labels || []).includes(s.label)) return false;
       if (s.rare && !(d.rare || []).includes(s.rare)) return false;
       if (s.ab && !(d.ab || []).includes(s.ab)) return false;
+      if (s.col === "fav" && !fav.has(d.id)) return false;
+      if (s.col === "caught" && !caught.has(d.id)) return false;
+      if (s.col === "missing" && caught.has(d.id)) return false;
       return true;
     });
     return out.sort(sorts[sort]?.[1] || sorts.num[1]);
-  }, [dex, dq, s.all, s.spawn, s.type, s.type2, s.gen, s.label, s.rare, s.ab, sort, sorts]);
+  }, [dex, dq, s.all, s.spawn, s.type, s.type2, s.gen, s.label, s.rare, s.ab, s.col, fav, caught, sort, sorts]);
 
   useEffect(() => {
     written.current = dq;
     qs.set({ ...s, q: dq, sort: sort !== "num" ? sort : "", mode: mode !== "grid" ? mode : "" });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dq, s.type, s.type2, s.gen, s.label, s.rare, s.ab, s.all, s.spawn, sort, mode]);
+  }, [dq, s.type, s.type2, s.gen, s.label, s.rare, s.ab, s.all, s.spawn, s.col, sort, mode]);
 
   const showStat = sort === "total" || sort.startsWith("s");
   return (
@@ -79,6 +86,7 @@ function DexView({ dex, abilities }: { dex: Mon[]; abilities: Record<string, Any
           <Field label={t("category")}><Select value={s.label} onChange={(v) => upd("label", v)} options={[{ value: "", label: t("all_f") }, ...labels.map((l) => ({ value: l, label: labelName(l)! }))]} /></Field>
           <Field label={t("spawn_rarity")}><Select value={s.rare} onChange={(v) => upd("rare", v)} options={[{ value: "", label: t("any") }, ...BUCKET_KEYS.filter((k) => k !== "boss").map((k) => ({ value: k, label: bucketName(k) }))]} /></Field>
           <Field label={t("ability")}><Select value={s.ab} onChange={(v) => upd("ab", v)} options={[{ value: "", label: t("any") }, ...abList]} /></Field>
+          <Field label={t("col_filter")}><Select value={s.col} onChange={(v) => upd("col", v)} options={[{ value: "", label: t("all") }, { value: "fav", label: `★ ${t("col_fav")}s` }, { value: "caught", label: `✓ ${t("col_caught")}s` }, { value: "missing", label: tr("Ainda não capturados", "Not caught yet") }]} /></Field>
           <Field label={t("sort_by")}><Select value={sort} onChange={(v) => upd("sort", v)} options={Object.entries(sorts).map(([k, [n]]) => ({ value: k, label: n }))} /></Field>
         </div>
         <div className="row">
@@ -92,9 +100,15 @@ function DexView({ dex, abilities }: { dex: Mon[]; abilities: Record<string, Any
           <Link className="btn ghost sm" to="/pokedex" onClick={() => setS(Object.fromEntries(KEYS.map((k) => [k, ""])) as State)}><Ic n="x" /> {t("clear")}</Link>
         </div>
       </div>
+      <div className="col-progress" title={tr("Marque “Já capturei” na página de cada Pokémon. Fica salvo só neste navegador.", "Tick “Caught it” on each Pokémon page. Saved only in this browser.")}>
+        <Ic n="pokeball" /><span>{t("col_progress")} <b>{caughtImpl}</b> / {implCount}</span>
+        <span className="col-track"><i style={{ width: `${implCount ? (caughtImpl / implCount) * 100 : 0}%` }} /></span>
+        <b>{implCount ? Math.round((caughtImpl / implCount) * 100) : 0}%</b>
+        {fav.size > 0 && <small className="muted"><Ic n="star" /> {fav.size} {tr("favoritos", "favourites")}</small>}
+      </div>
       {!list.length ? <EmptyBox>{t("no_mon")}</EmptyBox> : mode === "table" ? (
         <Paged items={list} pageSize={150}
-          wrap={(rows) => <div className="table-wrap"><table><thead><tr><th className="num">#</th><th>Pokémon</th><th>{t("types")}</th>{STAT_SHORT.map((x) => <th key={x} className="num">{x}</th>)}<th className="num">{t("total")}</th></tr></thead><tbody>{rows}</tbody></table></div>}
+          wrap={(rows) => <div className="table-wrap"><table><thead><tr><th className="num">#</th><th>Pokémon</th><th>{t("types")}</th>{STAT_SHORT.map((x) => <th key={x} className="num">{x}</th>)}<th className="num">{t("total")}</th><th></th></tr></thead><tbody>{rows}</tbody></table></div>}
           render={(d) => (
             <tr key={d.id}>
               <td className="num">{d.num}</td>
@@ -102,6 +116,7 @@ function DexView({ dex, abilities }: { dex: Mon[]; abilities: Record<string, Any
               <td><Types list={d.types} /></td>
               {(d.st || []).map((v: number, i: number) => <td key={i} className="num">{v}</td>)}
               <td className="num"><b>{tot(d)}</b></td>
+              <td><CollectionButtons id={d.id} compact /></td>
             </tr>
           )} />
       ) : (

@@ -7,6 +7,7 @@ import { MonImg, Types, TypeChip, dexNum, labelName, STAT_KEYS, statName, STAT_C
 import { Evo, SpawnBlock, ItemName, MoveName, effectiveness, multClass, multLabel, posText, StructureLink, join } from "../lib/format";
 import { SummonCard } from "./Structures";
 import { useViewer } from "../components/useViewer";
+import { CollectionButtons } from "./Home";
 
 const MOVE_GROUPS: [string, [string, string]][] = [
   ["level", ["Por nível", "Level up"]], ["tm", ["TM", "TM"]], ["egg", ["Ovo", "Egg"]], ["tutor", ["Tutor", "Tutor"]], ["evolution", ["Ao evoluir", "On evolution"]],
@@ -129,6 +130,7 @@ function MonView({ p, misc, abilities, ctx, chainData }: Props) {
             {join((m.labels || []).filter(labelName).map((l: string) => <Link className="chip" to={`/pokedex?label=${l}&all=1`}>{labelName(l)}</Link>))}{" "}
             {p.changedBy && <span className="chip warn" title={t("changed_pack_tip")}><Ic n="star" /> {t("changed_pack")}</span>}
           </div>
+          <CollectionButtons id={p.id} />
           {megaKeys.length > 0 && <div className="row" style={{ gap: 6 }}><span className="chip violet"><Ic n="mega" /> {t("mega_stone")}</span> {join(megaKeys.map((k) => <ItemName ctx={ctx} id={k} />), " · ")}</div>}
           {loc(m, "desc") && <p className="desc">{loc(m, "desc")}</p>}
           {forms.length > 1 && (
