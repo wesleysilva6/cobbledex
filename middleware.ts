@@ -1,7 +1,7 @@
 // Prévias de link (WhatsApp, Discord, Telegram…): os robôs não rodam o React, então para eles a página
 // já sai com título, descrição e imagem do torneio/treinador. Para gente de verdade nada muda.
 import { next } from "@vercel/functions";
-import { sb, sortRanking, esc, uuid, monName, TYPE_PT, FORMAT_PT, STATUS_PT, type Trainer, type Tournament, type RankRow } from "./api/_lib";
+import { sb, sortRanking, esc, uuid, monName, TYPE_PT, FORMAT_PT, STATUS_PT, type Trainer, type Tournament, type RankRow } from "./api/_lib.js";
 
 export const config = { matcher: ["/tournament/:path*", "/trainer/:path*", "/ranking", "/versus", "/team"] };
 

@@ -1,6 +1,6 @@
 // Imagem de prévia (1200×630) para links de torneio, treinador, ranking, confronto e time.
 import { ImageResponse } from "@vercel/og";
-import { sb, sortRanking, uuid, monName, TYPE_PT, TYPE_COLOR, FORMAT_PT, STATUS_PT, type Trainer, type Tournament, type RankRow, type Match } from "./_lib";
+import { sb, sortRanking, uuid, monName, TYPE_PT, TYPE_COLOR, FORMAT_PT, STATUS_PT, type Trainer, type Tournament, type RankRow, type Match } from "./_lib.js";
 
 // Runtime Node (o pacote do @vercel/og passa do limite de 1 MB das funções de borda no plano Hobby).
 
