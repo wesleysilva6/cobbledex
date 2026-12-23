@@ -589,8 +589,8 @@ export function hallCaption(o: { medals: Medals[]; recs: HallRecord[]; byId: ByI
 }
 
 export function rankingCaption(rows: RankRow[], season?: string) {
-  const top = rows.filter((r) => r.points > 0).slice(0, 10);
+  const top = rows; // todo mundo do ranking, inclusive quem ainda está zerado
   return [tr(`🏅 *Ranking da Arena*${season ? ` · ${season}` : ""}`, `🏅 *Arena ranking*${season ? ` · ${season}` : ""}`), "",
-    ...top.map((r, i) => `${MEDAL[i] || `${i + 1}.`} ${r.name} · ${r.points} pts${r.titles ? ` · ${r.titles}🏆` : ""} (${r.wins}V ${r.losses}D)`),
-    ...(top[0] ? ["", tr(`👑 ${top[0].name} é o Mestre Pokémon!`, `👑 ${top[0].name} is the Pokémon Master!`)] : []), "", link("/ranking")].join("\n");
+    ...top.map((r, i) => `${MEDAL[i] || `${i + 1}.`} ${r.name} · ${r.points} pt${r.points === 1 ? "" : "s"}${r.titles ? ` · ${r.titles}🏆` : ""} (${r.wins}V ${r.losses}D)`),
+    ...(top[0]?.points ? ["", tr(`👑 ${top[0].name} é o Mestre Pokémon!`, `👑 ${top[0].name} is the Pokémon Master!`)] : []), "", link("/ranking")].join("\n");
 }
