@@ -3,9 +3,9 @@
 import { tr, locale } from "../lib/i18n";
 import { iconSrc, typeName } from "../lib/ui";
 import type { Mon } from "../lib/data";
-import { W, H, C, DISPLAY, BODY, MONO, setup, toBlob, background, fitText, crown, avatar, roundRect, footer, loadImg, typeColor, today, type Person } from "./share";
+import { W, H, C, DISPLAY, BODY, MONO, setup, toBlob, background, fit, fitText, crown, avatar, roundRect, footer, loadImg, typeColor, today, type Person } from "./share";
 import { typeSvg } from "../lib/typeicons";
-import type { Match, Trainer, Standing, Rivalry, TypeRate, PredRow, Medals, DraftView, DraftMode, Side, RankRow, Streak, Challenge } from "./api";
+import type { Recap, Match, Trainer, Tournament, Standing, Rivalry, TypeRate, PredRow, Medals, DraftView, DraftMode, Side, RankRow, Streak, Challenge } from "./api";
 
 type ById = Record<string, Trainer>;
 type Dex = Record<string, Mon>;
@@ -975,3 +975,189 @@ export async function trainersImage(list: TrainerTile[]): Promise<Blob> {
 export const trainersCaption = (list: TrainerTile[]) => [tr(`👥 *Os treinadores da Arena* (${list.length})`, `👥 *The Arena trainers* (${list.length})`), "",
   ...[...list].sort((a, b) => (a.pos ?? 99) - (b.pos ?? 99)).map((x) => `${x.pos === 1 && x.points > 0 ? "👑" : "•"} ${x.t.name} · ${x.t.types.map((tp) => typeName(tp)).join("/") || "—"}${x.fav ? ` · ${tr("parceiro", "partner")} ${x.fav.name}` : ""} · ${x.points} pt${x.points === 1 ? "" : "s"}`),
   "", link("/trainers")].join("\n");
+
+// ================================================================== pôster do campeão (time e caminho até o título)
+export type PathStep = { m: Match; opp?: Trainer; ws: number; ls: number; label: string };
+/** As vitórias do campeão no torneio, da primeira fase à final. */
+export function championPath(t: Tournament, matches: Match[], byId: ById): PathStep[] {
+  const champ = t.winner_id;
+  if (!champ) return [];
+  const order: Record<string, number> = { group: 0, rep: 1, main: 2, ko: 2 };
+  const maxR: Record<string, number> = {};
+  matches.forEach((m) => { maxR[m.stage] = Math.max(maxR[m.stage] ?? 0, m.round); });
+  const label = (m: Match) => {
+    if (m.stage === "group") return tr("Grupo", "Group");
+    if (m.stage === "rep") return tr("Repescagem", "Repechage");
+    if (t.format === "league") return tr(`Rodada ${m.round}`, `Round ${m.round}`);
+    const d = (maxR[m.stage] ?? m.round) - m.round;
+    if (d === 0) return m.slot === 1 ? tr("3º lugar", "3rd place") : "Final";
+    return [tr("Semi", "Semi"), tr("Quartas", "Quarters"), tr("Oitavas", "Round of 16")][d - 1] ?? tr(`Fase ${m.round}`, `Round ${m.round}`);
+  };
+  return matches.filter((m) => m.winner_id === champ && !m.is_bye)
+    .sort((a, b) => (order[a.stage] ?? 2) - (order[b.stage] ?? 2) || a.round - b.round || a.slot - b.slot)
+    .map((m) => { const aw = m.a_id === champ; return { m, opp: byId[(aw ? m.b_id : m.a_id) || ""], ws: aw ? m.a_score : m.b_score, ls: aw ? m.b_score : m.a_score, label: label(m) }; });
+}
+
+export async function championPoster(o: { t: Tournament; byId: ById; formatName: string; matches: Match[]; team: string[]; dex: Dex }): Promise<Blob> {
+  const { t, byId } = o;
+  const champ = t.winner_id ? byId[t.winner_id] : undefined;
+  if (!champ) throw new Error(tr("Este torneio ainda não tem campeão.", "This tournament has no champion yet."));
+  const path = championPath(t, o.matches, byId).slice(-8);
+  const team = o.team.slice(0, 6);
+  const others = ([[t.runner_up_id, tr("VICE", "RUNNER-UP"), C.silver], [t.third_id, tr("3º LUGAR", "3RD PLACE"), C.bronze]] as const).filter(([id]) => id && byId[id]);
+  const pathRows = Math.ceil(path.length / 2), prize = t.prizes.find((p) => p.place === 1)?.prize;
+  // mede antes de desenhar: se não couber em 1350, a imagem cresce
+  const yInfo = 636 + (champ.types.length ? 44 : 0) + (prize ? 60 : 0) + 18;
+  const need = yInfo + (team.length ? 138 : 0) + (path.length ? 38 + pathRows * 76 : 0) + (others.length ? 120 : 0) + 120;
+  const { cv, ctx } = await setup(W, Math.max(H, need));
+  const [pics, mons] = await Promise.all([photoMap([champ.id, ...path.map((p) => p.opp?.id), ...others.map(([id]) => id)], byId), monImgs(team, o.dex)]);
+  background(ctx, "#f7c54833");
+
+  // raios dourados atrás do campeão
+  ctx.save(); ctx.translate(W / 2, 395);
+  for (let a = 0; a < 24; a++) {
+    ctx.rotate((Math.PI * 2) / 24);
+    const g = ctx.createLinearGradient(0, 0, 0, -560); g.addColorStop(0, "#f7c54826"); g.addColorStop(1, "transparent");
+    ctx.fillStyle = g; ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-38, -560); ctx.lineTo(38, -560); ctx.closePath(); ctx.fill();
+  }
+  ctx.restore();
+
+  ctx.textBaseline = "alphabetic"; ctx.textAlign = "center";
+  ctx.fillStyle = C.text2; fitText(ctx, t.name.toUpperCase(), W / 2, 100, W - 160, 700, 26, MONO, 18);
+  ctx.fillStyle = C.gold; ctx.font = `800 88px ${DISPLAY}`; ctx.fillText(tr("CAMPEÃO", "CHAMPION"), W / 2, 184);
+  crown(ctx, W / 2, 244, 70);
+  avatar(ctx, champ, pics[champ.id] ?? null, W / 2, 400, 122, C.gold);
+  ctx.fillStyle = C.text; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  fitText(ctx, champ.name, W / 2, 594, W - 160, 800, 72, DISPLAY);
+  let y = 636;
+  if (champ.types.length) { typePills(ctx, champ.types, W / 2, y); y += 44; }
+  if (prize) { pill(ctx, fit(ctx, `🎁 ${prize}`, W - 300), W / 2, y + 26, C.gold, "#f7c5481f", "#f7c54866", 24); y += 60; }
+  y += 18;
+
+  if (team.length) {
+    sectionTitle(ctx, tr("Time campeão", "Champion team"), 64, y + 10);
+    monGrid(ctx, team, mons, o.dex, W / 2, y + 28, 88, 6);
+    y += 138;
+  }
+  if (path.length) {
+    sectionTitle(ctx, tr("Caminho até o título", "Road to the title"), 64, y + 10);
+    const cw = (W - 128 - 16) / 2, rh = 64;
+    path.forEach((p, i) => {
+      const x = 64 + (i % 2) * (cw + 16), yy = y + 28 + Math.floor(i / 2) * (rh + 12), mid = yy + rh / 2;
+      const final = p.label === "Final";
+      roundRect(ctx, x, yy, cw, rh, 16, final ? "#f7c5481c" : "#151c29e6", final ? "#f7c54877" : C.line);
+      ctx.textBaseline = "middle"; ctx.textAlign = "left";
+      ctx.fillStyle = final ? C.gold : C.muted; ctx.font = `700 17px ${MONO}`; ctx.fillText(p.label.toUpperCase(), x + 18, mid);
+      if (p.opp) avatar(ctx, p.opp, pics[p.opp.id] ?? null, x + 150, mid, 21);
+      ctx.fillStyle = C.text; fitText(ctx, p.opp?.name || "?", x + 182, mid, cw - 182 - 96, 700, 26, BODY, 16);
+      ctx.textAlign = "right"; ctx.fillStyle = final ? C.gold : C.text2; ctx.font = `800 26px ${MONO}`;
+      ctx.fillText(p.m.walkover ? "W.O." : t.best_of > 1 ? `${p.ws}–${p.ls}` : "✓", x + cw - 18, mid);
+    });
+    y += 28 + pathRows * (rh + 12) + 10;
+  }
+  if (others.length) {
+    const slotW = 440, ch = 100, top = Math.max(y + 6, cv.height - 120 - ch);
+    others.forEach(([id, label, color], k) => {
+      const p = byId[id!], cx = W / 2 + (k - (others.length - 1) / 2) * (slotW + 20);
+      roundRect(ctx, cx - slotW / 2, top, slotW, ch, 22, "#151c29e6", C.line);
+      avatar(ctx, p, pics[p.id] ?? null, cx - slotW / 2 + 62, top + ch / 2, 34, color);
+      ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+      ctx.fillStyle = color; ctx.font = `700 19px ${MONO}`; ctx.fillText(label, cx - slotW / 2 + 116, top + 44);
+      ctx.fillStyle = C.text; fitText(ctx, p.name, cx - slotW / 2 + 116, top + 80, slotW - 136, 800, 30, DISPLAY, 20);
+    });
+  }
+  footer(ctx, `${o.formatName} · ${fmtDay(t.finished_at)}`);
+  return toBlob(cv);
+}
+
+export function championPosterCaption(o: { t: Tournament; byId: ById; matches: Match[]; team: string[]; dex: Dex }) {
+  const { t, byId } = o;
+  const champ = t.winner_id ? byId[t.winner_id] : undefined;
+  if (!champ) return "";
+  const path = championPath(t, o.matches, byId);
+  const prize = t.prizes.find((p) => p.place === 1)?.prize;
+  const lines = [
+    tr(`🏆 *${t.name}*: ${champ.name} é o grande campeão!`, `🏆 *${t.name}*: ${champ.name} is the champion!`), "",
+    tr(`Parabéns, ${champ.name}! Batalha após batalha, mostrou quem manda na Arena. 👏🔥`, `Congratulations, ${champ.name}! Battle after battle, you showed who rules the Arena. 👏🔥`),
+  ];
+  if (o.team.length) lines.push("", tr(`🧩 Time: ${o.team.map((id) => o.dex[id]?.name || id).join(", ")}`, `🧩 Team: ${o.team.map((id) => o.dex[id]?.name || id).join(", ")}`));
+  if (path.length) lines.push("", tr("🛣️ Caminho até o título:", "🛣️ Road to the title:"), ...path.map((p) => `• ${p.label}: ${tr("venceu", "beat")} ${p.opp?.name || "?"}${p.m.walkover ? " (W.O.)" : t.best_of > 1 ? ` (${p.ws}–${p.ls})` : ""}`));
+  const podium = [t.runner_up_id ? tr(`🥈 Vice: ${nm(byId, t.runner_up_id)}`, `🥈 Runner-up: ${nm(byId, t.runner_up_id)}`) : "", t.third_id ? tr(`🥉 3º lugar: ${nm(byId, t.third_id)}`, `🥉 3rd place: ${nm(byId, t.third_id)}`) : "", prize ? tr(`🎁 Prêmio: ${prize}`, `🎁 Prize: ${prize}`) : ""].filter(Boolean);
+  if (podium.length) lines.push("", ...podium);
+  lines.push("", tr("Valeu a todos os treinadores! Até o próximo torneio. ⚔️", "Thanks to every trainer! See you at the next tournament. ⚔️"), tourLink(t.id), "", "#CobbleDex #Cobbleverse #Pokemon");
+  return lines.join("\n");
+}
+
+// ================================================================== retrospectiva da temporada
+export async function recapImage(o: { t: Trainer; season: string; r: Recap; pos?: number; points?: number; byId: ById; dex: Dex }): Promise<Blob> {
+  const { t, r, byId, dex } = o;
+  const { cv, ctx } = await setup();
+  const mon = r.topMon ? dex[r.topMon.id] : undefined;
+  const people = [t.id, r.nemesis?.id, r.victim?.id, r.rival?.id];
+  const [pics, [monImg]] = await Promise.all([photoMap(people, byId), monImgs(mon ? [mon.id] : [], dex)]);
+  const c1 = typeColor(t.types[0]);
+  background(ctx, c1 + "40");
+  ctx.textBaseline = "alphabetic"; ctx.textAlign = "center";
+  ctx.fillStyle = c1; fitText(ctx, tr(`Retrospectiva · ${o.season}`, `Season recap · ${o.season}`).toUpperCase(), W / 2, 96, W - 160, 700, 24, MONO, 16);
+  avatar(ctx, t, pics[t.id] ?? null, W / 2, 240, 100);
+  if (o.pos === 1 && (o.points ?? 0) > 0) crown(ctx, W / 2, 112, 54);
+  ctx.fillStyle = C.text; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
+  fitText(ctx, t.name, W / 2, 422, W - 160, 800, 74, DISPLAY);
+  pill(ctx, [o.pos ? tr(`#${o.pos} no ranking`, `#${o.pos} in the ranking`) : "", `${o.points ?? 0} pt${o.points === 1 ? "" : "s"}`].filter(Boolean).join(" · "), W / 2, 470, C.text, "#ffffff10", C.line, 24);
+
+  // números grandes
+  const big: [string, string][] = [[String(r.wins), r.wins === 1 ? tr("vitória", "win") : tr("vitórias", "wins")], [String(r.losses), r.losses === 1 ? tr("derrota", "loss") : tr("derrotas", "losses")], [`${r.rate}%`, tr("aproveitamento", "win rate")], [String(r.tournaments), r.tournaments === 1 ? tr("torneio", "tournament") : tr("torneios", "tournaments")]];
+  const bw = (W - 128 - 3 * 16) / 4;
+  big.forEach(([v, l], i) => {
+    const x = 64 + i * (bw + 16);
+    roundRect(ctx, x, 520, bw, 136, 20, "#151c29e6", C.line);
+    ctx.fillStyle = C.text; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; fitText(ctx, v, x + bw / 2, 594, bw - 20, 800, 58, DISPLAY, 30);
+    ctx.fillStyle = C.muted; ctx.font = `600 19px ${MONO}`; ctx.fillText(l, x + bw / 2, 630);
+  });
+
+  // destaques
+  type Card = { k: string; main: string; sub?: string; who?: string; img?: HTMLImageElement | null; mon?: Mon; accent?: string };
+  const pod = [r.gold && `${r.gold}🥇`, r.silver && `${r.silver}🥈`, r.bronze && `${r.bronze}🥉`].filter(Boolean).join("  ");
+  const cards: Card[] = [
+    { k: tr("🏆 Pódios", "🏆 Podiums"), main: pod || tr("Ainda sem pódio", "No podium yet"), sub: r.titles.length ? fit(ctx, r.titles.join(", "), 380) : undefined, accent: r.gold ? C.gold : undefined },
+    { k: tr("🔥 Maior sequência", "🔥 Best streak"), main: r.best ? (r.best === 1 ? tr("1 vitória", "1 win") : tr(`${r.best} vitórias seguidas`, `${r.best} wins in a row`)) : "—" },
+    { k: tr("💀 Carrasco", "💀 Nemesis"), main: r.nemesis ? nm(byId, r.nemesis.id) : tr("Ninguém!", "Nobody!"), sub: r.nemesis ? tr(`venceu ${r.nemesis.n}×`, `beat you ${r.nemesis.n}×`) : undefined, who: r.nemesis?.id },
+    { k: tr("🍗 Freguês", "🍗 Favourite victim"), main: r.victim ? nm(byId, r.victim.id) : "—", sub: r.victim ? tr(`perdeu ${r.victim.n}×`, `lost ${r.victim.n}×`) : undefined, who: r.victim?.id },
+    { k: tr("🧩 Mais escalado", "🧩 Most picked"), main: mon?.name || tr("Time não registrado", "No team registered"), sub: r.topMon ? (r.topMon.n === 1 ? tr("em 1 torneio", "in 1 tournament") : tr(`em ${r.topMon.n} torneios`, `in ${r.topMon.n} tournaments`)) : undefined, mon, img: monImg },
+    { k: tr("⚔️ Maior rival", "⚔️ Biggest rival"), main: r.rival ? nm(byId, r.rival.id) : "—", sub: r.rival ? tr(`${r.rival.n} duelos`, `${r.rival.n} duels`) : undefined, who: r.rival?.id },
+    { k: tr("🎯 Desafios", "🎯 Challenges"), main: r.challenges ? (r.challenges === 1 ? tr("1 cumprido", "1 completed") : tr(`${r.challenges} cumpridos`, `${r.challenges} completed`)) : tr("Nenhum ainda", "None yet"), sub: r.challengePts ? `+${r.challengePts} pts` : undefined },
+    { k: tr("🎟️ Bolão", "🎟️ Predictions"), main: r.picks ? tr(`${r.hits} de ${r.picks} acertos`, `${r.hits} of ${r.picks} right`) : tr("Não palpitou", "No picks"), sub: r.picks ? `${Math.round((r.hits / r.picks) * 100)}%` : undefined },
+  ];
+  const cw = (W - 128 - 16) / 2, ch = 128;
+  cards.forEach((c, i) => {
+    const x = 64 + (i % 2) * (cw + 16), y = 680 + Math.floor(i / 2) * (ch + 12);
+    roundRect(ctx, x, y, cw, ch, 20, c.accent ? "#f7c5481a" : "#151c29e6", c.accent ? "#f7c54866" : C.line);
+    let tx = x + 22;
+    if (c.who) { avatar(ctx, byId[c.who], pics[c.who] ?? null, x + 56, y + ch / 2 + 12, 32); tx = x + 104; }
+    else if (c.mon) { drawMon(ctx, c.img ?? null, c.mon, x + 18, y + 44, 70); tx = x + 102; }
+    ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
+    ctx.fillStyle = C.muted; ctx.font = `700 19px ${MONO}`; ctx.fillText(c.k.toUpperCase(), x + 22, y + 34);
+    ctx.fillStyle = c.accent || C.text; fitText(ctx, c.main, tx, y + (c.sub ? 80 : 92), x + cw - tx - 18, 800, 34, DISPLAY, 20);
+    if (c.sub) { ctx.fillStyle = C.text2; ctx.font = `600 20px ${MONO}`; ctx.fillText(fit(ctx, c.sub, x + cw - tx - 18), tx, y + 110); }
+  });
+  footer(ctx, location.host);
+  return toBlob(cv);
+}
+
+export function recapCaption(o: { t: Trainer; season: string; r: Recap; pos?: number; points?: number; byId: ById; dex: Dex }) {
+  const { t, r, byId } = o;
+  const lines = [tr(`📼 *Retrospectiva ${o.season}: ${t.name}*`, `📼 *${o.season} recap: ${t.name}*`), "",
+    `${o.pos ? tr(`#${o.pos} no ranking`, `#${o.pos} in the ranking`) + " · " : ""}${o.points ?? 0} pt${o.points === 1 ? "" : "s"}`,
+    tr(`⚔️ ${r.wins}V – ${r.losses}D (${r.rate}%) em ${r.tournaments} torneio${r.tournaments === 1 ? "" : "s"}`, `⚔️ ${r.wins}W – ${r.losses}L (${r.rate}%) in ${r.tournaments} tournament${r.tournaments === 1 ? "" : "s"}`)];
+  if (r.titles.length) lines.push(tr(`🏆 Campeão: ${r.titles.join(", ")}`, `🏆 Champion: ${r.titles.join(", ")}`));
+  else if (r.silver || r.bronze) lines.push(`🏅 ${[r.silver && `${r.silver}× ${tr("vice", "runner-up")}`, r.bronze && `${r.bronze}× ${tr("3º lugar", "3rd place")}`].filter(Boolean).join(" · ")}`);
+  if (r.best > 1) lines.push(tr(`🔥 Maior sequência: ${r.best} vitórias seguidas`, `🔥 Best streak: ${r.best} wins in a row`));
+  if (r.nemesis) lines.push(tr(`💀 Carrasco: ${nm(byId, r.nemesis.id)} (${r.nemesis.n}×)`, `💀 Nemesis: ${nm(byId, r.nemesis.id)} (${r.nemesis.n}×)`));
+  if (r.victim) lines.push(tr(`🍗 Freguês: ${nm(byId, r.victim.id)} (${r.victim.n}×)`, `🍗 Favourite victim: ${nm(byId, r.victim.id)} (${r.victim.n}×)`));
+  if (r.rival) lines.push(tr(`⚔️ Maior rival: ${nm(byId, r.rival.id)} (${r.rival.n} duelos)`, `⚔️ Biggest rival: ${nm(byId, r.rival.id)} (${r.rival.n} duels)`));
+  if (r.topMon) lines.push(tr(`🧩 Mais escalado: ${o.dex[r.topMon.id]?.name || r.topMon.id}`, `🧩 Most picked: ${o.dex[r.topMon.id]?.name || r.topMon.id}`));
+  if (r.challenges) lines.push(tr(`🎯 Desafios: ${r.challenges} (+${r.challengePts} pts)`, `🎯 Challenges: ${r.challenges} (+${r.challengePts} pts)`));
+  if (r.picks) lines.push(tr(`🎟️ Bolão: ${r.hits}/${r.picks} acertos`, `🎟️ Predictions: ${r.hits}/${r.picks} right`));
+  lines.push("", tr("Veja a sua também:", "See yours too:"), link(`/trainer/${t.id}`));
+  return lines.join("\n");
+}

@@ -1,5 +1,5 @@
 // Torneios: lista, criação/edição (admin) e página do torneio com chaveamento ou pontos corridos.
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import { createContext, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { Link, useNavigate, useParams, useSearchParams } from "react-router-dom";
 import { tr, locale } from "../lib/i18n";
 import { Ic } from "../lib/icons";
@@ -16,8 +16,8 @@ import {
 } from "./api";
 import { WhoAmI, useMe } from "./me";
 import { Avatar, ElementChips, Modal, TypePicker, ConfirmBtn, TrainerLink, TeamStrip } from "./parts";
-import { ShareModal, ShareBtn, championImage, championCaption, slug } from "./share";
-import { matchImage, matchCaption, bracketImage, tableImage, matchListImage, bracketCaption, tableCaption, roundCaption } from "./cards";
+import { ShareModal, ShareBtn, slug } from "./share";
+import { matchImage, matchCaption, bracketImage, tableImage, matchListImage, bracketCaption, tableCaption, roundCaption, championPoster, championPosterCaption } from "./cards";
 
 const FORMAT: Record<string, [string, string, string]> = {
   elimination: ["Mata-mata", "Single elimination", "bracket"],
@@ -242,6 +242,14 @@ export function TournamentPage() {
   const [busy, setBusy] = useState(false);
   const [sharing, setSharing] = useState(false);
   const [editingBracket, setEditingBracket] = useState(false);
+  // saiu o campeão com a página aberta (o admin lançou a final ou chegou pelo ao vivo): já abre o pôster
+  const st = data?.[0], prevStatus = useRef<string | null>(null);
+  useEffect(() => {
+    if (!st) return;
+    const prev = prevStatus.current;
+    prevStatus.current = st.status;
+    if (prev === "running" && st.status === "finished" && st.winner_id) { setSharing(true); toast(tr("🏆 Temos campeão!", "🏆 We have a champion!")); }
+  }, [st?.status, st?.winner_id]);
   if (error) return <ErrorBox error={error} />;
   if (!data) return <PageLoading />;
   const [t, parts, matches, trainers, dex, seasons, drafts] = data;
@@ -255,6 +263,12 @@ export function TournamentPage() {
   const selfOpen = t.status === "draft" && t.self_teams;
   const season = seasons.find((x) => x.id === t.season_id);
   const team = (pid: string) => parts.find((p) => p.trainer_id === pid)?.team || [];
+  /** time do campeão para o pôster: o inscrito; se não mandou, o escalado no draft da final */
+  const matchTeamsOf = (pid: string) => {
+    if (team(pid).length) return team(pid);
+    const fin = matches.filter((m) => m.winner_id === pid && draftOf[m.id]?.status === "done").sort((a, b) => b.round - a.round)[0];
+    return fin ? matchTeams(fin)[fin.a_id === pid ? "a" : "b"] : [];
+  };
   const byId: Record<string, Trainer> = Object.fromEntries(trainers.map((x) => [x.id, x]));
   const players = parts.map((p) => p.trainer_id).filter((x) => byId[x]);
   const sent = players.filter((pid) => team(pid).length).length;
@@ -366,7 +380,8 @@ export function TournamentPage() {
           onSave={async (slots) => { await saveBracket(t, bEdit, slots); setEditingBracket(false); toast(tr("Chaveamento salvo!", "Bracket saved!")); reload(); }} />
       </Modal>}
       {sharing && <ShareModal title={tr("Compartilhar campeão", "Share champion")} filename={`campeao-${t.name.normalize("NFD").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "").toLowerCase() || "torneio"}.png`}
-        render={() => championImage(t, byId, fmtName(t.format))} caption={championCaption(t, byId)} onClose={() => setSharing(false)} />}
+        render={() => championPoster({ t, byId, formatName: fmtName(t.format), matches, team: t.winner_id ? matchTeamsOf(t.winner_id) : [], dex })}
+        caption={championPosterCaption({ t, byId, matches, team: t.winner_id ? matchTeamsOf(t.winner_id) : [], dex })} onClose={() => setSharing(false)} />}
       {teamOf && byId[teamOf] && <Modal title={<>{tr("Time de", "Team of")} {byId[teamOf].name}</>} onClose={() => setTeamOf(null)} wide>
         <TeamEditor t={t} initial={team(teamOf)} strict={!isAdmin}
           onSave={(tm) => isAdmin ? saveTeam(t.id, teamOf, tm) : me ? submitTeam(me.id, me.pin, t.id, tm) : Promise.reject(new Error(tr("Entre com seu PIN.", "Sign in with your PIN.")))}

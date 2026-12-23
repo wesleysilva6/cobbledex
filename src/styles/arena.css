@@ -959,3 +959,24 @@ a.up-item:hover { border-color: var(--line-2); color: var(--text); }
 .dr-auto svg { width: 11px; height: 11px; }
 .share-hint { display: flex; align-items: flex-start; gap: 6px; font-size: .8rem; line-height: 1.4; }
 .share-hint svg { flex: none; width: 14px; height: 14px; margin-top: 2px; }
+
+/* ---------- histórico de alterações (admin) */
+.audit-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.audit-item { background: var(--panel); border: 1px solid var(--line); border-radius: 14px; padding: 12px 14px; }
+.audit-item.undone { opacity: .55; }
+.ai-head { display: flex; align-items: center; gap: 12px; }
+.ai-ico { flex: none; display: grid; place-items: center; width: 34px; height: 34px; border-radius: 10px; background: var(--bg-2); border: 1px solid var(--line-2); color: var(--text-2); }
+.ai-ico.undo { color: var(--teal); }
+.ai-ico svg { width: 16px; height: 16px; }
+.ai-main { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 2px; }
+.ai-main b { font-weight: 650; overflow-wrap: anywhere; }
+.ai-main small a { color: var(--text-2); text-decoration: underline; text-underline-offset: 2px; }
+.ai-details { margin: 10px 0 0 46px; padding: 0; list-style: disc; color: var(--text-2); font-size: .86rem; display: flex; flex-direction: column; gap: 3px; }
+.ai-details li.undone { text-decoration: line-through; color: var(--muted); }
+.linkish { background: none; border: 0; padding: 0; font: inherit; color: var(--text-2); text-decoration: underline; text-underline-offset: 2px; cursor: pointer; }
+@media (max-width: 560px) { .ai-head { flex-wrap: wrap; } .ai-head > .btn, .ai-head > .chip { margin-left: 46px; } .ai-details { margin-left: 18px; } }
+
+/* ---------- formato do compartilhamento (feed / story) */
+.share-fmt { display: inline-flex; gap: 4px; padding: 3px; border: 1px solid var(--line); border-radius: 10px; background: var(--bg-2); align-self: center; }
+.share-fmt button { border: 0; background: none; color: var(--muted); font: 600 .8rem var(--mono); padding: 6px 12px; border-radius: 7px; cursor: pointer; }
+.share-fmt button.on { background: var(--panel-2, var(--panel)); color: var(--text); }

@@ -172,6 +172,7 @@ export function AdminMenu() {
             <button role="menuitem" onClick={() => go("/ranking?season=new")}><Ic n="medal" /> {tr("Nova temporada", "New season")}</button>
             <div className="am-sep" />
             <button role="menuitem" onClick={() => { setOpen(false); setModal("notify"); }}><Ic n="bell" /> {tr("Avisos no Discord", "Discord alerts")}</button>
+            <button role="menuitem" onClick={() => go("/history")}><Ic n="clock" /> {tr("Histórico de alterações", "Change history")}</button>
             <button role="menuitem" onClick={() => { setOpen(false); downloadBackup(); }}><Ic n="download" /> {tr("Baixar backup", "Download backup")}</button>
             <div className="am-sep" />
           </>}

@@ -1,11 +1,11 @@
-// Imagens para compartilhar desenhadas em <canvas> (base + ranking e campeão), o modal e o botão de compartilhar.
-// As outras imagens (partida, chave, draft, hall, estatísticas, treinador…) ficam em cards.ts e usam estas peças.
+// Imagens para compartilhar desenhadas em <canvas> (base + ranking), o formato story, o modal e o botão de compartilhar.
+// As outras imagens (campeão, partida, chave, draft, hall, estatísticas, treinador…) ficam em cards.ts e usam estas peças.
 import { useEffect, useState } from "react";
 import { tr, locale } from "../lib/i18n";
 import { Ic } from "../lib/icons";
-import { toast, typeName } from "../lib/ui";
+import { toast } from "../lib/ui";
 import { Modal, initials } from "./parts";
-import type { RankRow, Tournament, Trainer } from "./api";
+import type { RankRow, Trainer } from "./api";
 
 export const W = 1080, H = 1350;
 export const DISPLAY = '"Bricolage Grotesque", system-ui, sans-serif';
@@ -180,119 +180,58 @@ export async function rankingImage(rows: RankRow[]): Promise<Blob> {
   return toBlob(cv);
 }
 
-// ------------------------------------------------------------------ campeão do torneio
-export async function championImage(t: Tournament, byId: Record<string, Trainer>, formatName: string): Promise<Blob> {
-  const champ = t.winner_id ? byId[t.winner_id] : undefined;
-  if (!champ) throw new Error(tr("Este torneio ainda não tem campeão.", "This tournament has no champion yet."));
-  const vice = t.runner_up_id ? byId[t.runner_up_id] : undefined;
-  const third = t.third_id ? byId[t.third_id] : undefined;
-  const { cv, ctx } = await setup();
-  const [ci, vi, ti] = await Promise.all([loadImg(champ.photo_url), loadImg(vice?.photo_url ?? null), loadImg(third?.photo_url ?? null)]);
-  background(ctx, "#f7c54833");
-
-  // raios dourados atrás do campeão
+// ------------------------------------------------------------------ formato story (9:16)
+/** Coloca qualquer imagem num quadro 1080×1920 para Story/status: fundo desfocado da própria imagem e a arte no centro,
+ *  longe das bordas de cima e de baixo (onde o Instagram e o WhatsApp põem os botões). */
+export async function storyBlob(b: Blob): Promise<Blob> {
+  const SW = 1080, SH = 1920;
+  const src = URL.createObjectURL(b);
+  const img = await loadImg(src);
+  URL.revokeObjectURL(src);
+  if (!img) throw new Error(tr("Falha ao gerar a imagem.", "Failed to create the image."));
+  const { cv, ctx } = await setup(SW, SH);
+  // fundo: a própria imagem reduzida e ampliada (desfoque que funciona em qualquer navegador)
+  const tiny = document.createElement("canvas");
+  tiny.width = 18; tiny.height = Math.max(1, Math.round((18 * img.height) / img.width));
+  tiny.getContext("2d")!.drawImage(img, 0, 0, tiny.width, tiny.height);
+  const k = Math.max(SW / tiny.width, SH / tiny.height);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(tiny, (SW - tiny.width * k) / 2, (SH - tiny.height * k) / 2, tiny.width * k, tiny.height * k);
+  ctx.fillStyle = "#0c1017a6"; ctx.fillRect(0, 0, SW, SH);
+  // a arte: largura toda se couber; se for muito alta, encolhe para caber entre as margens
+  const s = Math.min((SW - 72) / img.width, (SH - 420) / img.height), w = img.width * s, h = img.height * s;
+  const x = (SW - w) / 2, y = Math.max(210, (SH - h) / 2 - 20);
   ctx.save();
-  ctx.translate(W / 2, 470);
-  for (let a = 0; a < 24; a++) {
-    ctx.rotate((Math.PI * 2) / 24);
-    const g = ctx.createLinearGradient(0, 0, 0, -620);
-    g.addColorStop(0, "#f7c54826"); g.addColorStop(1, "transparent");
-    ctx.fillStyle = g;
-    ctx.beginPath(); ctx.moveTo(0, 0); ctx.lineTo(-40, -620); ctx.lineTo(40, -620); ctx.closePath(); ctx.fill();
-  }
+  ctx.shadowColor = "#000000aa"; ctx.shadowBlur = 60; ctx.shadowOffsetY = 18;
+  ctx.beginPath(); ctx.roundRect(x, y, w, h, 34); ctx.fillStyle = C.bg; ctx.fill();
   ctx.restore();
-
-  ctx.textBaseline = "alphabetic"; ctx.textAlign = "center";
-  ctx.fillStyle = C.text2;
-  fitText(ctx, t.name.toUpperCase(), W / 2, 104, W - 160, 700, 26, MONO, 18);
-  ctx.fillStyle = C.gold; ctx.font = `800 96px ${DISPLAY}`;
-  ctx.fillText(tr("CAMPEÃO", "CHAMPION"), W / 2, 200);
-
-  crown(ctx, W / 2, 278, 88);
-  avatar(ctx, champ, ci, W / 2, 490, 170, C.gold);
-
-  ctx.fillStyle = C.text;
-  fitText(ctx, champ.name, W / 2, 760, W - 160, 800, 82, DISPLAY);
-  let y = 812;
-  if (champ.types.length) {
-    ctx.font = `700 24px ${MONO}`;
-    const labels = champ.types.map((tp) => typeName(tp).toUpperCase());
-    const widths = labels.map((l) => ctx.measureText(l).width + 40);
-    let x = W / 2 - (widths.reduce((a, b) => a + b, 0) + (labels.length - 1) * 12) / 2;
-    labels.forEach((l, k) => {
-      roundRect(ctx, x, y - 20, widths[k], 44, 22, typeColor(champ.types[k]));
-      ctx.fillStyle = "#fff"; ctx.textBaseline = "middle"; ctx.fillText(l, x + widths[k] / 2, y + 2);
-      x += widths[k] + 12;
-    });
-    y += 66;
-  }
-  const prize = t.prizes.find((p) => p.place === 1)?.prize;
-  if (prize) {
-    ctx.textBaseline = "middle"; ctx.font = `600 28px ${BODY}`;
-    const label = fit(ctx, `🎁 ${prize}`, W - 260);
-    const w = ctx.measureText(label).width + 56;
-    roundRect(ctx, W / 2 - w / 2, y - 6, w, 56, 28, "#f7c5481f", "#f7c54866");
-    ctx.fillStyle = C.gold; ctx.fillText(label, W / 2, y + 22);
-  }
-
-  // vice e 3º
-  const others = ([[vice, vi, tr("VICE", "RUNNER-UP"), C.silver], [third, ti, tr("3º LUGAR", "3RD PLACE"), C.bronze]] as const).filter(([p]) => p);
-  const slotW = 400, cardY = 1010;
-  others.forEach(([p, img, label, color], k) => {
-    const cx = W / 2 + (k - (others.length - 1) / 2) * (slotW + 24);
-    roundRect(ctx, cx - slotW / 2, cardY, slotW, 140, 24, "#151c29e6", C.line);
-    avatar(ctx, p!, img, cx - slotW / 2 + 74, cardY + 70, 44, color);
-    ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
-    ctx.fillStyle = color; ctx.font = `700 20px ${MONO}`;
-    ctx.fillText(label, cx - slotW / 2 + 138, cardY + 58);
-    ctx.fillStyle = C.text;
-    fitText(ctx, p!.name, cx - slotW / 2 + 138, cardY + 100, slotW - 162, 800, 32, DISPLAY, 26);
-  });
-
-  const when = t.finished_at ? new Date(t.finished_at).toLocaleDateString(locale, { day: "2-digit", month: "long", year: "numeric" }) : today();
-  footer(ctx, `${formatName} · ${when}`);
+  ctx.save(); ctx.beginPath(); ctx.roundRect(x, y, w, h, 34); ctx.clip(); ctx.drawImage(img, x, y, w, h); ctx.restore();
+  // endereço do site embaixo (link não é clicável em story)
+  ctx.textAlign = "center"; ctx.textBaseline = "alphabetic"; ctx.fillStyle = C.text2; ctx.font = `700 30px ${MONO}`;
+  ctx.fillText(location.host, SW / 2, Math.min(SH - 150, y + h + 90));
   return toBlob(cv);
 }
 
-/** Legenda de parabéns para o campeão (o usuário pode editar antes de compartilhar). */
-export function championCaption(t: Tournament, byId: Record<string, Trainer>): string {
-  const champ = t.winner_id ? byId[t.winner_id] : undefined;
-  if (!champ) return "";
-  const vice = t.runner_up_id ? byId[t.runner_up_id] : undefined;
-  const third = t.third_id ? byId[t.third_id] : undefined;
-  const prize = t.prizes.find((p) => p.place === 1)?.prize;
-  const lines = [
-    tr(`🏆 ${t.name}: ${champ.name} é o grande campeão!`, `🏆 ${t.name}: ${champ.name} is the champion!`),
-    "",
-    tr(`Parabéns, ${champ.name}! Batalha após batalha, mostrou quem manda na Arena. Que conquista! 👏🔥`, `Congratulations, ${champ.name}! Battle after battle, you showed who rules the Arena. What a run! 👏🔥`),
-  ];
-  if (vice || third || prize) lines.push("");
-  if (vice) lines.push(tr(`🥈 Vice: ${vice.name}`, `🥈 Runner-up: ${vice.name}`));
-  if (third) lines.push(tr(`🥉 3º lugar: ${third.name}`, `🥉 3rd place: ${third.name}`));
-  if (prize) lines.push(tr(`🎁 Prêmio: ${prize}`, `🎁 Prize: ${prize}`));
-  lines.push("", tr("Valeu a todos os treinadores que participaram! Até o próximo torneio. ⚔️", "Thanks to every trainer who took part! See you at the next tournament. ⚔️"));
-  lines.push("", "#CobbleDex #Cobbleverse #Pokemon");
-  return lines.join("\n");
-}
-
 // ------------------------------------------------------------------ modal
+type Fmt = "feed" | "story";
 export function ShareModal({ title, filename, render, caption: initialCaption, onClose }: {
   title: string; filename: string; render: () => Promise<Blob>; caption?: string; onClose: () => void;
 }) {
-  const [file, setFile] = useState<File | null>(null);
-  const [url, setUrl] = useState("");
+  const [fmt, setFmt] = useState<Fmt>("feed");
+  const [out, setOut] = useState<Partial<Record<Fmt, { file: File; url: string }>>>({});
   const [err, setErr] = useState("");
   const [caption, setCaption] = useState(initialCaption ?? "");
+  const file = out[fmt]?.file ?? null, url = out[fmt]?.url ?? "";
   useEffect(() => {
-    let alive = true, u = "";
-    render().then((b) => {
-      if (!alive) return;
-      u = URL.createObjectURL(b);
-      setFile(new File([b], filename, { type: "image/png" }));
-      setUrl(u);
-    }, (x: Error) => { if (alive) setErr(x.message); });
-    return () => { alive = false; if (u) URL.revokeObjectURL(u); };
-  }, []); // gera uma vez ao abrir
+    let alive = true;
+    const urls: string[] = [];
+    const keep = (f: Fmt, b: Blob, name: string) => { const u = URL.createObjectURL(b); urls.push(u); if (alive) setOut((o) => ({ ...o, [f]: { file: new File([b], name, { type: "image/png" }), url: u } })); };
+    render().then(async (b) => {
+      keep("feed", b, filename);
+      keep("story", await storyBlob(b), filename.replace(/\.png$/i, "") + "-story.png");
+    }).catch((x: Error) => { if (alive) setErr(x.message); });
+    return () => { alive = false; urls.forEach((u) => URL.revokeObjectURL(u)); };
+  }, []); // gera uma vez ao abrir (o formato story sai da mesma imagem)
 
   const canShare = !!file && typeof navigator.canShare === "function" && navigator.canShare({ files: [file] });
   const share = async () => {
@@ -307,8 +246,9 @@ export function ShareModal({ title, filename, render, caption: initialCaption, o
     }
   };
   const download = () => {
+    if (!file) return;
     const a = document.createElement("a");
-    a.href = url; a.download = filename; a.click();
+    a.href = url; a.download = file.name; a.click();
   };
   const copy = async () => {
     try { await navigator.clipboard.writeText(caption); toast(tr("Legenda copiada!", "Caption copied!")); }
@@ -324,7 +264,11 @@ export function ShareModal({ title, filename, render, caption: initialCaption, o
   return (
     <Modal title={title} onClose={onClose} wide>
       <div className="arena-form share-box">
-        <div className="share-prev">{url ? <img src={url} alt={title} /> : !err && <span className="muted">{tr("Gerando imagem…", "Creating image…")}</span>}</div>
+        <div className="share-fmt" role="tablist" aria-label={tr("Formato", "Format")}>
+          <button type="button" role="tab" aria-selected={fmt === "feed"} className={fmt === "feed" ? "on" : ""} onClick={() => setFmt("feed")}>{tr("Feed 4:5", "Feed 4:5")}</button>
+          <button type="button" role="tab" aria-selected={fmt === "story"} className={fmt === "story" ? "on" : ""} onClick={() => setFmt("story")}>{tr("Story 9:16", "Story 9:16")}</button>
+        </div>
+        <div className={`share-prev${fmt === "story" ? " story" : ""}`}>{url ? <img src={url} alt={title} /> : !err && <span className="muted">{tr("Gerando imagem…", "Creating image…")}</span>}</div>
         {initialCaption !== undefined && (
           <label>{tr("Legenda", "Caption")}
             <textarea className="input" rows={7} value={caption} onChange={(e) => setCaption(e.target.value)} />

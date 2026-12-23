@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   seedOrder, buildBracket, buildLeague, standings, repechagePlan, repechageCounts, repBracketSize, usesRepechage, buildOpening,
   avoidRematches, knockoutSlots, bracketEditError, teamIssues, usageCounts, rivalries, nemesis, victim, predictionTable, typeWinRates,
-  drawGroups, draftSteps, draftView, winStreaks, medalTable, perfectRuns, leaders, opponents,
+  drawGroups, draftSteps, draftView, winStreaks, medalTable, perfectRuns, leaders, opponents, seasonRecap,
   type Match, type Tournament, type Participant, type BracketEdit, type RuleMon, type DraftAction,
 } from "../src/arena/logic";
 
@@ -281,5 +281,34 @@ describe("hall da fama", () => {
   it("líderes: empates juntos e nada quando todos têm 0", () => {
     expect(leaders([{ v: 2 }, { v: 5 }, { v: 5 }], (r) => r.v)).toEqual({ value: 5, rows: [{ v: 5 }, { v: 5 }] });
     expect(leaders([{ v: 0 }], (r) => r.v)).toBeNull();
+  });
+});
+
+describe("retrospectiva", () => {
+  it("conta só a temporada pedida: vitórias, pódios, carrasco, desafios e bolão", () => {
+    const tours = [
+      { id: "t1", name: "Copa 1", season_id: "s1", status: "finished" as const, winner_id: "ana", runner_up_id: "bia", third_id: null },
+      { id: "t2", name: "Copa 2", season_id: "s2", status: "finished" as const, winner_id: "bia", runner_up_id: "ana", third_id: null },
+    ];
+    const at = (n: number) => `2026-01-0${n}T10:00:00Z`;
+    const matches = [
+      mk("ana", "bia", "ana", { tournament_id: "t1", played_at: at(1) }),
+      mk("ana", "caio", "ana", { tournament_id: "t1", played_at: at(2) }),
+      mk("ana", "bia", "bia", { tournament_id: "t1", played_at: at(3) }),
+      mk("ana", "bia", "ana", { tournament_id: "t1", played_at: at(4), walkover: true }),
+      mk("ana", "bia", "bia", { tournament_id: "t2", played_at: at(5) }),
+    ];
+    const r = seasonRecap("ana", "s1", {
+      tours, matches,
+      parts: [{ tournament_id: "t1", trainer_id: "ana", team: ["pikachu", "eevee"] }, { tournament_id: "t2", trainer_id: "ana", team: ["pikachu"] }],
+      completions: [{ challenge_id: "c1", trainer_id: "ana" }, { challenge_id: "c2", trainer_id: "ana" }],
+      challenges: [{ id: "c1", season_id: "s1", points: 3 }, { id: "c2", season_id: "s2", points: 5 }],
+      preds: [{ match_id: matches[1].id, trainer_id: "ana", pick: "ana" }, { match_id: matches[2].id, trainer_id: "ana", pick: "ana" }, { match_id: matches[3].id, trainer_id: "ana", pick: "ana" }],
+    });
+    expect(r).toMatchObject({ tournaments: 1, gold: 1, silver: 0, titles: ["Copa 1"], wins: 3, losses: 1, walkovers: 1, rate: 75, best: 2, challenges: 1, challengePts: 3, hits: 1, picks: 2 });
+    expect(r.nemesis).toEqual({ id: "bia", n: 1 });
+    expect(r.rival).toEqual({ id: "bia", n: 2 }); // W.O. não conta como duelo
+    expect(r.topMon?.n).toBe(1);
+    expect(seasonRecap("ana", null, { tours, matches, parts: [], completions: [], challenges: [], preds: [] })).toMatchObject({ wins: 3, losses: 2, gold: 1, silver: 1 });
   });
 });

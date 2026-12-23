@@ -45,6 +45,7 @@ const Hall = lazy(() => import("./arena/Hall"));
 const DraftPage = lazy(() => import("./arena/Draft"));
 const CommandPalette = lazy(() => import("./components/CommandPalette"));
 const Admin = lazy(() => import("./arena/Admin"));
+const History = lazy(() => import("./arena/History"));
 
 const mobile = () => matchMedia("(max-width: 980px)").matches;
 
@@ -167,6 +168,7 @@ export default function App() {
           <Route path="/hall" element={<Hall />} />
           <Route path="/draft/:id" element={<DraftPage />} />
           <Route path="/admin" element={<Admin />} />
+          <Route path="/history" element={<History />} />
           <Route path="*" element={<NotFound />} />
         </Routes>
       </Suspense>

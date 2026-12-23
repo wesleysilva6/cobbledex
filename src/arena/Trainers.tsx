@@ -5,10 +5,10 @@ import { tr, locale } from "../lib/i18n";
 import { Ic } from "../lib/icons";
 import { PageHead, EmptyBox, PageLoading, ErrorBox, SearchInput, norm, MonImg, cssVars, TYPES, typeName, Select } from "../lib/ui";
 import { useAsync, dexById } from "../lib/data";
-import { listTrainers, getTrainer, listRanking, listTournaments, allParticipations, allMatches, listSeasons, listCompletions, sortRanking, nemesis, victim, perTournament, medalTable, winStreaks, supabase, q, useAuth, type Trainer } from "./api";
+import { listTrainers, getTrainer, listRanking, listTournaments, allParticipations, allMatches, listSeasons, listCompletions, listPredictions, listChallenges, currentSeason, seasonRecap, sortRanking, nemesis, victim, perTournament, medalTable, winStreaks, supabase, q, useAuth, type Trainer } from "./api";
 import { WLBars } from "./charts";
 import { ShareBtn, slug } from "./share";
-import { trainerImage, trainersImage, trainersCaption, type TrainerTile } from "./cards";
+import { trainerImage, trainersImage, trainersCaption, recapImage, recapCaption, type TrainerTile } from "./cards";
 import { badgesFor } from "./badges";
 import { Avatar, ElementChips, Modal, TrainerForm, ConfirmBtn, TeamStrip } from "./parts";
 
@@ -85,6 +85,11 @@ export function TrainerPage() {
   const [rev, setRev] = useState(0);
   const [editing, setEditing] = useState(false);
   const { data, error } = useAsync(() => Promise.all([getTrainer(id), listRanking(), listTournaments(), allParticipations(), allMatches(), listTrainers(), dexById(), listSeasons(), listCompletions()]), [id, rev]);
+  // retrospectiva: temporada atual (ou a mais recente), com o ranking dela, palpites e desafios
+  const extra = useAsync(() => Promise.all([listPredictions(), listChallenges(), listSeasons()]).then(async ([preds, chs, ss]) => {
+    const season = currentSeason(ss) ?? ss[0] ?? null;
+    return { preds, chs, season, rank: sortRanking(await listRanking(season?.id ?? null)) };
+  }), [id, rev]).data;
   if (error) return <ErrorBox error={error} />;
   if (!data) return <PageLoading />;
   const [t, rank, tours, parts, everyMatch, trainers, dex, seasons, completions] = data;
@@ -105,6 +110,12 @@ export function TrainerPage() {
   const fav = t.favorite_pokemon ? dex[t.favorite_pokemon] : null;
   const total = (r?.wins ?? 0) + (r?.losses ?? 0);
   const del = async () => { await q(supabase.from("trainers").delete().eq("id", t.id).select()); nav("/trainers"); };
+  const recap = extra && (() => {
+    const r = seasonRecap(t.id, extra.season?.id ?? null, { tours, parts, matches: everyMatch, completions, challenges: extra.chs, preds: extra.preds });
+    const p = extra.rank.findIndex((x) => x.id === t.id);
+    return r.tournaments || r.wins + r.losses || r.challenges || r.picks
+      ? { t, r, season: extra.season?.name || tr("Geral", "All-time"), pos: p >= 0 && extra.rank[p].points > 0 ? p + 1 : undefined, points: p >= 0 ? extra.rank[p].points : 0, byId, dex } : null;
+  })();
 
   return (
     <>
@@ -122,6 +133,8 @@ export function TrainerPage() {
               render={() => trainerImage({ t, rank: pos, row: r ?? { ...t, points: 0, titles: 0, runner_ups: 0, thirds: 0, wins: 0, losses: 0, challenges: 0 }, medals: medalTable(tours, seasons).find((x) => x.id === t.id), streak: winStreaks(everyMatch).find((x) => x.id === t.id),
                 nemesis: nem && byId[nem.id] ? { t: byId[nem.id], n: nem.losses } : null, victim: vic && byId[vic.id] ? { t: byId[vic.id], n: vic.wins } : null })}
               caption={() => [tr(`🎴 Cartão de treinador: ${t.name}`, `🎴 Trainer card: ${t.name}`), tr(`#${pos || "—"} no ranking · ${r?.points ?? 0} pts · ${r?.titles ?? 0} título(s) · ${r?.wins ?? 0}V–${r?.losses ?? 0}D`, `#${pos || "—"} in ranking · ${r?.points ?? 0} pts · ${r?.titles ?? 0} title(s) · ${r?.wins ?? 0}W–${r?.losses ?? 0}L`), "", `${location.origin}/trainer/${t.id}`].join("\n")} />
+          {recap && <ShareBtn className="btn sm primary" label={tr(`Retrospectiva ${recap.season}`, `${recap.season} recap`)} title={tr(`Retrospectiva de ${t.name}: ${recap.season}`, `${t.name}'s recap: ${recap.season}`)}
+            filename={`retrospectiva-${slug(t.name)}-${slug(recap.season)}.png`} render={() => recapImage(recap)} caption={() => recapCaption(recap)} />}
           {isAdmin && <>
             <button className="btn sm" onClick={() => setEditing(true)}><Ic n="edit" /> {tr("Editar", "Edit")}</button>
             <ConfirmBtn msg={tr(`Apagar ${t.name}? As partidas dele ficam sem nome.`, `Delete ${t.name}? Their matches will lose the name.`)} onConfirm={del}><Ic n="trash" /> {tr("Apagar", "Delete")}</ConfirmBtn>

@@ -540,3 +540,43 @@ export function leaders<T>(rows: T[], val: (r: T) => number): { value: number; r
   }
   return best > 0 ? { value: best, rows: out } : null;
 }
+
+// ------------------------------------------------------------------ retrospectiva da temporada
+export type Recap = {
+  tournaments: number; gold: number; silver: number; bronze: number; titles: string[];
+  wins: number; losses: number; walkovers: number; rate: number; best: number;
+  nemesis: { id: string; n: number } | null; victim: { id: string; n: number } | null; rival: { id: string; n: number } | null;
+  topMon: { id: string; n: number } | null; challenges: number; challengePts: number; hits: number; picks: number;
+};
+/** Os números de um treinador numa temporada (ou em todas, com `seasonId` null). */
+export function seasonRecap(id: string, seasonId: string | null, d: {
+  tours: Pick<Tournament, "id" | "name" | "season_id" | "status" | "winner_id" | "runner_up_id" | "third_id">[];
+  parts: Participation[]; matches: (Played & Pick<Match, "id">)[]; completions: Pick<Completion, "challenge_id" | "trainer_id">[];
+  challenges: Pick<Challenge, "id" | "season_id" | "points">[]; preds: Pick<Prediction, "match_id" | "trainer_id" | "pick">[];
+}): Recap {
+  const ts = d.tours.filter((t) => seasonId === null || t.season_id === seasonId), tid = new Set(ts.map((t) => t.id));
+  const mine = decided(d.matches).filter((m) => tid.has(m.tournament_id) && (m.a_id === id || m.b_id === id));
+  const fin = ts.filter((t) => t.status === "finished");
+  const wins = mine.filter((m) => m.winner_id === id).length;
+  const best = winStreaks(mine).find((s) => s.id === id)?.best ?? 0;
+  const nem = nemesis(id, mine), vic = victim(id, mine);
+  const rival = opponents(id, mine).map((o) => ({ id: o.id, n: o.wins + o.losses })).sort((a, b) => b.n - a.n)[0] ?? null;
+  const used = new Map<string, number>();
+  d.parts.filter((p) => p.trainer_id === id && tid.has(p.tournament_id)).forEach((p) => p.team.forEach((mon) => used.set(mon, (used.get(mon) || 0) + 1)));
+  const top = [...used.entries()].sort((a, b) => b[1] - a[1])[0];
+  const chs = new Map(d.challenges.filter((c) => seasonId === null || c.season_id === seasonId).map((c) => [c.id, c.points]));
+  const done = d.completions.filter((c) => c.trainer_id === id && chs.has(c.challenge_id));
+  const won = new Map(d.matches.filter((m) => tid.has(m.tournament_id) && m.winner_id && !m.walkover).map((m) => [m.id, m.winner_id]));
+  const myPicks = d.preds.filter((p) => p.trainer_id === id && won.has(p.match_id));
+  return {
+    tournaments: d.parts.filter((p) => p.trainer_id === id && tid.has(p.tournament_id)).length,
+    gold: fin.filter((t) => t.winner_id === id).length, silver: fin.filter((t) => t.runner_up_id === id).length, bronze: fin.filter((t) => t.third_id === id).length,
+    titles: fin.filter((t) => t.winner_id === id).map((t) => t.name),
+    wins, losses: mine.length - wins, walkovers: mine.filter((m) => m.walkover && m.winner_id === id).length,
+    rate: mine.length ? Math.round((wins / mine.length) * 100) : 0, best,
+    nemesis: nem ? { id: nem.id, n: nem.losses } : null, victim: vic ? { id: vic.id, n: vic.wins } : null, rival: rival && rival.n > 1 ? rival : null,
+    topMon: top ? { id: top[0], n: top[1] } : null,
+    challenges: done.length, challengePts: done.reduce((s, c) => s + (chs.get(c.challenge_id) || 0), 0),
+    hits: myPicks.filter((p) => p.pick === won.get(p.match_id)).length, picks: myPicks.length,
+  };
+}
